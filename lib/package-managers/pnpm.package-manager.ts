@@ -20,7 +20,7 @@ export class PnpmPackageManager extends AbstractPackageManager {
       add: 'install --strict-peer-dependencies=false',
       update: 'update',
       remove: 'uninstall',
-      saveFlag: '--save',
+      saveFlag: '--save-prod',
       saveDevFlag: '--save-dev',
       silentFlag: '--reporter=silent',
     };
