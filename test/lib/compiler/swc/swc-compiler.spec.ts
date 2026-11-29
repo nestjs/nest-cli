@@ -1015,6 +1015,38 @@ describe('SWC Compiler', () => {
       expect(result).toEqual({ module: { type: 'commonjs' } });
     });
 
+    it('should read a `swcrcPath` that is absolute', () => {
+      const otherDir = mkdtempSync(join(tmpdir(), 'nest-swcrc-abs-'));
+      try {
+        const absolutePath = join(otherDir, 'custom.swcrc');
+        writeFileSync(absolutePath, '{ "module": { "type": "es6" } }');
+        const result = compiler['getSwcRcFileContentIfExists'](absolutePath);
+        expect(result).toEqual({ module: { type: 'es6' } });
+        expect(exitSpy).not.toHaveBeenCalled();
+      } finally {
+        rmSync(otherDir, { recursive: true, force: true });
+      }
+    });
+
+    it('should still resolve a relative `swcrcPath` from the cwd', () => {
+      mkdirSync(join(tmpDir, 'config'));
+      writeFileSync(
+        join(tmpDir, 'config', 'custom.swcrc'),
+        '{ "module": { "type": "commonjs" } }',
+      );
+      const result = compiler['getSwcRcFileContentIfExists'](
+        join('config', 'custom.swcrc'),
+      );
+      expect(result).toEqual({ module: { type: 'commonjs' } });
+    });
+
+    it('should exit when an absolute `swcrcPath` does not exist', () => {
+      const missing = join(tmpDir, 'missing.swcrc');
+      expect(() => compiler['getSwcRcFileContentIfExists'](missing)).toThrow(
+        'process.exit(1)',
+      );
+    });
+
     it('should parse a .swcrc with `//` line comments (matches SWC)', () => {
       writeFileSync(
         join(tmpDir, '.swcrc'),

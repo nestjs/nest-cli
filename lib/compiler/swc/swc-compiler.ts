@@ -195,7 +195,10 @@ export class SwcCompiler extends BaseCompiler {
 
   private getSwcRcFileContentIfExists(swcrcFilePath?: string) {
     const isCustomPath = swcrcFilePath !== undefined;
-    const resolvedPath = join(process.cwd(), swcrcFilePath ?? '.swcrc');
+    const swcrcPath = swcrcFilePath ?? '.swcrc';
+    const resolvedPath = isAbsolute(swcrcPath)
+      ? swcrcPath
+      : join(process.cwd(), swcrcPath);
 
     let content: string;
     try {
