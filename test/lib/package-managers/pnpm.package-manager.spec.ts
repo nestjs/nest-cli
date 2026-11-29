@@ -28,7 +28,7 @@ describe('PnpmPackageManager', () => {
       add: 'install --strict-peer-dependencies=false',
       update: 'update',
       remove: 'uninstall',
-      saveFlag: '--save',
+      saveFlag: '--save-prod',
       saveDevFlag: '--save-dev',
       silentFlag: '--reporter=silent',
     };
@@ -52,7 +52,7 @@ describe('PnpmPackageManager', () => {
       const spy = vi.spyOn((packageManager as any).runner, 'run');
       const dependencies = ['@nestjs/common', '@nestjs/core'];
       const tag = '5.0.0';
-      const command = `install --strict-peer-dependencies=false --save ${dependencies
+      const command = `install --strict-peer-dependencies=false --save-prod ${dependencies
         .map((dependency) => `${dependency}@${tag}`)
         .join(' ')}`;
       packageManager.addProduction(dependencies, tag);
@@ -94,9 +94,9 @@ describe('PnpmPackageManager', () => {
       const spy = vi.spyOn((packageManager as any).runner, 'run');
       const dependencies = ['@nestjs/common', '@nestjs/core'];
       const tag = '5.0.0';
-      const uninstallCommand = `uninstall --save ${dependencies.join(' ')}`;
+      const uninstallCommand = `uninstall --save-prod ${dependencies.join(' ')}`;
 
-      const installCommand = `install --strict-peer-dependencies=false --save ${dependencies
+      const installCommand = `install --strict-peer-dependencies=false --save-prod ${dependencies
         .map((dependency) => `${dependency}@${tag}`)
         .join(' ')}`;
 
