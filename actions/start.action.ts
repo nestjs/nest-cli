@@ -1,5 +1,6 @@
 import { red } from 'ansis';
 import { ChildProcess, spawn, SpawnOptions } from 'child_process';
+import * as chokidar from 'chokidar';
 import * as fs from 'fs';
 import { join } from 'path';
 import { StartCommandContext } from '../commands/index.js';
@@ -13,6 +14,8 @@ import { ERROR_PREFIX, INFO_PREFIX } from '../lib/ui/index.js';
 import { treeKillSync as killProcessSync } from '../lib/utils/tree-kill.js';
 import { assertNonArray } from '../lib/utils/type-assertions.js';
 import { BuildAction } from './build.action.js';
+
+const ENV_CHANGE_RESTART_DEBOUNCE_MS = 150;
 
 /** Env files already reported missing, so watch-mode restarts say it once. */
 const reportedMissingEnvFiles = new Set<string>();
@@ -129,6 +132,8 @@ export class StartAction extends BuildAction {
   ) {
     let childProcessRef: ChildProcess | undefined;
     let shuttingDown = false;
+    const envWatchers: chokidar.FSWatcher[] = [];
+    let envRestartTimer: NodeJS.Timeout | undefined;
     const killChildProcess = (child: ChildProcess | undefined) => {
       if (child?.pid !== undefined) {
         killProcessSync(child.pid);
@@ -139,6 +144,8 @@ export class StartAction extends BuildAction {
 
     const signalHandler = (signal: NodeJS.Signals) => {
       shuttingDown = true;
+      clearTimeout(envRestartTimer);
+      envWatchers.forEach((watcher) => void watcher.close());
       if (childProcessRef) {
         // Forward the signal to the child so async shutdown hooks
         // (onModuleDestroy, beforeApplicationShutdown, onApplicationShutdown)
@@ -178,9 +185,34 @@ export class StartAction extends BuildAction {
       });
     };
 
-    return () => {
+    const onSuccess = () => {
       if (shuttingDown) {
         return;
+      }
+
+      clearTimeout(envRestartTimer);
+      if (
+        envWatchers.length === 0 &&
+        options.watch &&
+        options.envFile?.length
+      ) {
+        const scheduleRestart = () => {
+          clearTimeout(envRestartTimer);
+          envRestartTimer = setTimeout(
+            onSuccess,
+            ENV_CHANGE_RESTART_DEBOUNCE_MS,
+          );
+        };
+        // A separate watcher keeps tracking each file after deletion and
+        // recreation, even when the files are in different directories.
+        for (const path of new Set(options.envFile)) {
+          const watcher = chokidar.watch(path, { ignoreInitial: true });
+          watcher.on('all', scheduleRestart);
+          watcher.on('error', (error) => {
+            console.error(`${ERROR_PREFIX} Error watching ${path}: ${error}`);
+          });
+          envWatchers.push(watcher);
+        }
       }
 
       if (childProcessRef) {
@@ -200,6 +232,7 @@ export class StartAction extends BuildAction {
         startChildProcess();
       }
     };
+    return onSuccess;
   }
 
   /**
