@@ -70,6 +70,7 @@ export class BuildAction extends AbstractAction {
     watchAssetsMode: boolean,
     isDebugEnabled = false,
     onSuccess?: () => void,
+    onAssetChange = onSuccess,
   ) {
     const configFileName = options.config as string | undefined;
     const configuration = await this.loader.load(configFileName);
@@ -146,7 +147,7 @@ export class BuildAction extends AbstractAction {
         appName,
         outDir,
         watchAssetsMode,
-        onSuccess,
+        onAssetChange,
         tsRootDir,
       );
 

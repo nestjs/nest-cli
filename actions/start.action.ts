@@ -105,6 +105,7 @@ export class StartAction extends BuildAction {
         isWatchAssetsEnabled,
         !!debugFlag,
         onSuccess,
+        () => onSuccess('asset'),
       );
     } catch (err) {
       if (err instanceof Error) {
@@ -185,13 +186,14 @@ export class StartAction extends BuildAction {
       });
     };
 
-    const onSuccess = () => {
+    const onSuccess = (source: 'build' | 'asset' = 'build') => {
       if (shuttingDown) {
         return;
       }
 
       clearTimeout(envRestartTimer);
       if (
+        source === 'build' &&
         envWatchers.length === 0 &&
         options.watch &&
         options.envFile?.length

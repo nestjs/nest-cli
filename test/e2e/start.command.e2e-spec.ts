@@ -25,6 +25,63 @@ import {
   writeFileContent,
 } from './helpers.js';
 
+it('should watch env files only after the first successful compilation', async () => {
+  const dir = createTempDir('nest-e2e-watch-env-');
+  const write = (name: string, content: string) =>
+    writeFileContent(path.join(dir, name), content);
+  write(
+    'nest-cli.json',
+    JSON.stringify({
+      sourceRoot: 'src',
+      compilerOptions: { assets: ['*.txt'] },
+    }),
+  );
+  write(
+    'tsconfig.json',
+    JSON.stringify({
+      compilerOptions: {
+        rootDir: 'src',
+        outDir: 'dist',
+        noEmitOnError: true,
+        module: 'nodenext',
+      },
+      include: ['src'],
+    }),
+  );
+  write('src/main.ts', 'const n: number = "invalid";');
+  write('src/asset.txt', 'original');
+  write('.env', 'NEST_TEST_ENV=initial');
+  // An asset change can restart the output of a previous build.
+  write(
+    'dist/main.js',
+    'console.log("previous:" + process.env.NEST_TEST_ENV);',
+  );
+  const proc = spawnNest(
+    'start --watch --watchAssets --no-shell --env-file .env',
+    dir,
+  );
+  try {
+    await waitFor(() => proc.output().includes('TS2322'));
+    write('src/asset.txt', 'changed');
+    await waitFor(() => proc.output().includes('previous:initial'));
+    write('.env', 'NEST_TEST_ENV=before');
+    // Allow time for a filesystem event and the CLI's restart debounce.
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(proc.output()).not.toContain('previous:before');
+
+    write(
+      'src/main.ts',
+      'declare const process: { env: Record<string, string> }; console.log("built:" + process.env.NEST_TEST_ENV);',
+    );
+    await waitFor(() => proc.output().includes('built:before'));
+    write('.env', 'NEST_TEST_ENV=after');
+    await waitFor(() => proc.output().includes('built:after'));
+  } finally {
+    proc.kill();
+    removeTempDir(dir);
+  }
+});
+
 describe('Start Command - CJS project (e2e)', () => {
   let tmpDir: string;
   let appPath: string;
