@@ -11,6 +11,7 @@ import { INFO_PREFIX } from '../../ui/index.js';
 export const optionalPackages = [
   '@fastify/multipart',
   '@fastify/static',
+  '@fastify/view',
   '@grpc/grpc-js',
   '@grpc/proto-loader',
   '@mikro-orm/core',

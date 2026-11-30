@@ -69,6 +69,13 @@ describe('bundle dependencies', () => {
       expect(isMissingOptionalPackage('class-validator')).toBe(true);
     });
 
+    it.each(['@fastify/multipart', '@fastify/static', '@fastify/view'])(
+      'should report the optional Fastify peer %s when it is not installed',
+      (name) => {
+        expect(isMissingOptionalPackage(name)).toBe(true);
+      },
+    );
+
     it('should not report an optional package that is installed', () => {
       installPackage('@nestjs/microservices', { type: 'module' });
 
