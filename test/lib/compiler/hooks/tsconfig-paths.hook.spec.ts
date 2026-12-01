@@ -234,6 +234,23 @@ describe('tsconfig paths hooks', () => {
       expect(lazyJs).not.toContain('~/');
     });
 
+    it('should keep a relative path to a dot-prefixed file relative', () => {
+      const output = createSpec(
+        path.join(__dirname, './fixtures/dot-prefixed-imports'),
+        [
+          'src/sub/main.ts',
+          'src/sub/.client.ts',
+          'src/.config.ts',
+          'src/index.ts',
+        ],
+        { paths: { '~/*': ['./src/*'] } },
+      );
+      const mainJs = output.get(path.join('dist', 'sub', 'main.js'))!;
+      expect(mainJs).toContain('require("../.config")');
+      expect(mainJs).toContain('require("./.client")');
+      expect(mainJs).toContain('require("../index")');
+    });
+
     it('should replace aliased imports when paths is set without baseUrl', () => {
       // TypeScript 6 deprecates "baseUrl"; tsc then resolves "paths" relative
       // to the directory of the tsconfig that declared them, which the parser
