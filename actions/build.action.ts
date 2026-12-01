@@ -117,7 +117,11 @@ export class BuildAction extends AbstractAction {
         tsOptions,
         exclude,
         outDir: tsOptions.outDir || defaultOutDir,
-        tsRootDir: getEffectiveRootDir(tsOptions.rootDir, tsFileNames),
+        // A bundler writes one file, so its assets stay relative to the source root
+        tsRootDir:
+          builder.type === 'tsc' || builder.type === 'swc'
+            ? getEffectiveRootDir(tsOptions.rootDir, tsFileNames)
+            : undefined,
       };
     });
 
