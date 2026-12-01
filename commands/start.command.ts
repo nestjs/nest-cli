@@ -82,7 +82,7 @@ export class StartCommand extends AbstractCommand {
       .option('--no-shell', 'Do not spawn child processes within a shell.')
       .option(
         '--env-file [path]',
-        'Path to an env file (.env) to be loaded into the environment.',
+        'Path to an env file (.env) to load. In watch mode, changes to the file restart the app.',
         collect,
         [],
       )

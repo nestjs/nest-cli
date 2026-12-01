@@ -1,6 +1,12 @@
 import { spawn } from 'child_process';
+import { watch } from 'chokidar';
 import { EventEmitter } from 'events';
+import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('chokidar', () => ({ watch: vi.fn() }));
 
 vi.mock('child_process', () => ({
   spawn: vi.fn(),
@@ -698,6 +704,127 @@ describe('StartAction', () => {
       mockChild.emit('exit', 1, null);
 
       expect(reported()).toHaveLength(0);
+    });
+  });
+
+  describe('handle - watching env files', () => {
+    const envFile = ['.env', '.env.local'];
+    let watcher: EventEmitter;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      watcher = Object.assign(new EventEmitter(), { close: vi.fn() });
+      vi.mocked(watch)
+        .mockReset()
+        .mockReturnValue(watcher as ReturnType<typeof watch>);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      process.exitCode = undefined;
+    });
+
+    it('should restart once for a burst of env edits and wait for the old child to exit', async () => {
+      const child = createMockChild();
+      vi.mocked(spawn).mockReturnValue(child);
+      const build = vi
+        .spyOn(startAction, 'runBuild')
+        .mockResolvedValue(undefined);
+      await startAction.handle({ watch: true, envFile } as any);
+      expect(watch).not.toHaveBeenCalled();
+
+      build.mock.calls[0][5]!();
+      for (const path of envFile) {
+        expect(watch).toHaveBeenCalledWith(
+          path,
+          expect.objectContaining({ ignoreInitial: true }),
+        );
+      }
+      vi.mocked(treeKillSync).mockClear();
+      watcher.emit('all', 'change', '.env');
+      watcher.emit('all', 'change', '.env.local');
+      vi.runAllTimers();
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+      expect(spawn).toHaveBeenCalledTimes(1);
+      child.emit('exit', 0);
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(watch).toHaveBeenCalledTimes(envFile.length);
+    });
+
+    it('should restart an exited app when its env file is restored', async () => {
+      const child = createMockChild();
+      vi.mocked(spawn).mockReturnValue(child);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const build = vi
+        .spyOn(startAction, 'runBuild')
+        .mockResolvedValue(undefined);
+      await startAction.handle({ watch: true, envFile } as any);
+      build.mock.calls[0][5]!();
+      child.emit('exit', 1);
+      watcher.emit('all', 'add', '.env.local');
+      vi.runAllTimers();
+      expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it('should keep watching a restored env file in a different directory', async () => {
+      vi.useRealTimers();
+      const chokidar =
+        await vi.importActual<typeof import('chokidar')>('chokidar');
+      const watchers: ReturnType<typeof watch>[] = [];
+      const ready: Promise<void>[] = [];
+      vi.mocked(watch).mockImplementation((paths, options) => {
+        const watcher = chokidar.watch(paths, options);
+        watchers.push(watcher);
+        ready.push(new Promise((resolve) => watcher.once('ready', resolve)));
+        return watcher;
+      });
+      const dir = await mkdtemp(join(tmpdir(), 'nest-env-'));
+      const base = join(dir, '.env');
+      const override = join(dir, 'config', 'app.env');
+      try {
+        await mkdir(join(dir, 'config'));
+        await Promise.all([
+          writeFile(base, ''),
+          writeFile(override, 'FIRST=1'),
+        ]);
+        const child = createMockChild();
+        vi.mocked(spawn).mockReturnValue(child);
+        vi.mocked(treeKillSync).mockImplementation(() => child.emit('exit', 0));
+        const build = vi
+          .spyOn(startAction, 'runBuild')
+          .mockResolvedValue(undefined);
+        await startAction.handle({
+          watch: true,
+          envFile: [base, override],
+        } as any);
+        build.mock.calls[0][5]!();
+        await Promise.all(ready);
+        await rm(override);
+        await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2), {
+          timeout: 3000,
+        });
+        await writeFile(override, 'SECOND=2');
+        await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(3), {
+          timeout: 3000,
+        });
+      } finally {
+        await Promise.all(watchers.map((watcher) => watcher.close()));
+        vi.mocked(treeKillSync).mockReset();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
+      { watch: false, envFile },
+      { watch: true, envFile: [] },
+    ])('should skip the env watcher for %o', async (context) => {
+      vi.mocked(spawn).mockReturnValue(createMockChild());
+      const build = vi
+        .spyOn(startAction, 'runBuild')
+        .mockResolvedValue(undefined);
+      await startAction.handle(context as any);
+      build.mock.calls[0][5]!();
+      expect(watch).not.toHaveBeenCalled();
     });
   });
 
