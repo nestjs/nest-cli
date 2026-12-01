@@ -217,14 +217,24 @@ describe('project-utils', () => {
       expect(shouldGenerateFlat(baseConfiguration, '', true)).toBe(true);
     });
 
-    it('should use configuration flat value when flatValue is false', () => {
+    it('should use configuration flat value when flatValue is undefined', () => {
       const config: Required<Configuration> = {
         ...baseConfiguration,
         generateOptions: {
           flat: true,
         },
       };
-      expect(shouldGenerateFlat(config, '', false)).toBe(true);
+      expect(shouldGenerateFlat(config, '', undefined)).toBe(true);
+    });
+
+    it('should let a false flatValue (--no-flat) win over the configuration', () => {
+      const config: Required<Configuration> = {
+        ...baseConfiguration,
+        generateOptions: {
+          flat: true,
+        },
+      };
+      expect(shouldGenerateFlat(config, '', false)).toBe(false);
     });
 
     it('should return false when both configuration and CLI flat are false', () => {
@@ -237,8 +247,8 @@ describe('project-utils', () => {
       expect(shouldGenerateFlat(config, '', false)).toBe(false);
     });
 
-    it('should return false when no configuration flat is set and flatValue is false', () => {
-      expect(shouldGenerateFlat(baseConfiguration, '', false)).toBe(false);
+    it('should return false when no configuration flat is set and flatValue is undefined', () => {
+      expect(shouldGenerateFlat(baseConfiguration, '', undefined)).toBe(false);
     });
   });
 

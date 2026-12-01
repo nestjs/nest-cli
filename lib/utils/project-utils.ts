@@ -89,10 +89,10 @@ export function hasTestingPackage(dir = process.cwd()): boolean {
 export function shouldGenerateFlat(
   configuration: Required<Configuration>,
   appName: string,
-  flatValue: boolean,
+  flatValue: boolean | undefined,
 ): boolean {
   // CLI parameters have the highest priority
-  if (flatValue === true) {
+  if (flatValue !== undefined) {
     return flatValue;
   }
 
@@ -104,7 +104,7 @@ export function shouldGenerateFlat(
   if (typeof flatConfiguration === 'boolean') {
     return flatConfiguration;
   }
-  return flatValue;
+  return false;
 }
 
 export function getSpecFileSuffix(

@@ -65,7 +65,8 @@ describe('GenerateAction', () => {
     name: 'users',
     path: undefined,
     dryRun: false,
-    flat: false,
+    // what GenerateCommand passes when neither --flat nor --no-flat is given
+    flat: undefined,
     spec: { value: true, passedAsInput: false },
     specFileSuffix: undefined,
     collection: undefined,
@@ -328,6 +329,22 @@ describe('GenerateAction', () => {
       expect(
         findOption(schematicOptions, 'spec-file-suffix')!.toCommandString(),
       ).toBe('--spec-file-suffix="e2e-spec"');
+    });
+
+    it('should let --no-flat win over generateOptions.flat', async () => {
+      vi.mocked(loadConfiguration).mockResolvedValue({
+        ...defaultConfig(),
+        generateOptions: { flat: true },
+      } as any);
+
+      await action.handle(
+        baseContext({ schematic: 'service', name: 'users', flat: false }),
+      );
+
+      const [, schematicOptions] = mockExecute.mock.calls[0];
+      expect(findOption(schematicOptions, 'flat')!.toCommandString()).toBe(
+        '--flat=false',
+      );
     });
 
     it('should resolve generateOptions.baseDir per project and fall back to root baseDir', async () => {

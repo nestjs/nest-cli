@@ -68,7 +68,7 @@ const generateFiles = async (context: GenerateCommandContext) => {
   // list it, like one from `nest new --minimal`, gets one only if it asks.
   const specDefault =
     specPassedAsInput === false ? specValue && hasTestingPackage() : specValue;
-  const flatValue = context.flat !== undefined ? !!context.flat : false;
+  const flatValue = context.flat !== undefined ? !!context.flat : undefined;
   const specFileSuffixValue = specFileSuffix as string;
   let generateSpec = shouldGenerateSpec(
     configuration,
