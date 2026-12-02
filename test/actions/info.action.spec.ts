@@ -1,5 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InfoAction } from '../../actions/info.action.js';
+import { PackageManagerFactory } from '../../lib/package-managers/index.js';
 
 vi.mock('fs', () => ({
   readFileSync: vi.fn(() => '{"version": "1.2.3"}'),
@@ -258,6 +261,207 @@ describe('InfoAction', () => {
       };
 
       expect(result).toEqual(expected);
+    });
+  });
+
+  describe('handle --json', () => {
+    const defaultReadFileMock = () => '{"version": "1.2.3"}';
+    const defaultManagerFactoryMock = () => ({
+      name: 'MockedPackageManager',
+      version: vi.fn(() => '1.0.0'),
+    });
+
+    beforeEach(() => {
+      vi.mocked(readFileSync).mockImplementation(defaultReadFileMock as any);
+      vi.mocked(PackageManagerFactory.find).mockImplementation(
+        defaultManagerFactoryMock as any,
+      );
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.mocked(readFileSync).mockImplementation(defaultReadFileMock as any);
+      vi.mocked(PackageManagerFactory.find).mockImplementation(
+        defaultManagerFactoryMock as any,
+      );
+    });
+
+    it('outputs valid ANSI-free JSON with sorted normalized packages', async () => {
+      vi.spyOn(process, 'cwd').mockReturnValue('/mock-project');
+      const projectPkgPath = join('/mock-project', 'package.json').replace(
+        /\\/g,
+        '/',
+      );
+      vi.mocked(PackageManagerFactory.find).mockResolvedValue({
+        name: 'PNPM',
+        version: vi.fn().mockResolvedValue('9.1.0\n'),
+      } as any);
+      vi.mocked(readFileSync).mockImplementation(((filePath: string) => {
+        const normalized = String(filePath).replace(/\\/g, '/');
+        if (normalized.endsWith('node_modules/@nestjs/core/package.json')) {
+          return JSON.stringify({ version: '11.0.2' });
+        }
+        if (normalized.endsWith('node_modules/@nestjs/common/package.json')) {
+          return JSON.stringify({ version: '11.0.1' });
+        }
+        if (normalized === projectPkgPath) {
+          return JSON.stringify({
+            dependencies: {
+              '@nestjs/core': '^11.0.0',
+              '@nestjs/common': '^11.0.0',
+              rxjs: '^7.8.0',
+            },
+            devDependencies: {
+              '@nestjs/schematics': '~11.5.0',
+            },
+          });
+        }
+        if (
+          normalized.endsWith('/package.json') &&
+          !normalized.includes('node_modules')
+        ) {
+          return JSON.stringify({ version: '12.0.15' });
+        }
+        throw new Error('ENOENT');
+      }) as any);
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await infoAction.handle({ json: true });
+
+      expect(infoSpy).not.toHaveBeenCalled();
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(logSpy).toHaveBeenCalledTimes(1);
+
+      const raw = String(logSpy.mock.calls[0][0]);
+      expect(raw).not.toMatch(/\x1b\[/);
+
+      const parsed = JSON.parse(raw);
+      expect(Object.keys(parsed)).toEqual([
+        'system',
+        'cli',
+        'packages',
+        'warnings',
+      ]);
+      expect(parsed.system).toEqual({
+        os: expect.stringMatching(/\w\s+\d/),
+        node: process.version,
+        packageManager: {
+          name: 'pnpm',
+          version: '9.1.0',
+        },
+      });
+      expect(parsed.cli).toEqual({ version: '12.0.15' });
+      expect(Object.keys(parsed.packages)).toEqual([
+        '@nestjs/common',
+        '@nestjs/core',
+        '@nestjs/schematics',
+      ]);
+      expect(parsed.packages).toEqual({
+        '@nestjs/common': '11.0.1',
+        '@nestjs/core': '11.0.2',
+        '@nestjs/schematics': '11.5.0',
+      });
+      expect(parsed.warnings).toEqual({});
+    });
+
+    it('returns packages: null when project package.json cannot be read', async () => {
+      vi.spyOn(process, 'cwd').mockReturnValue('/missing-project');
+      const projectPkgPath = join('/missing-project', 'package.json');
+      vi.mocked(readFileSync).mockImplementation(((filePath: string) => {
+        if (String(filePath) === projectPkgPath) {
+          throw new Error('ENOENT');
+        }
+        return JSON.stringify({ version: '12.0.15' });
+      }) as any);
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await infoAction.handle({ json: true });
+
+      expect(errorSpy).not.toHaveBeenCalled();
+      const parsed = JSON.parse(String(logSpy.mock.calls[0][0]));
+      expect(parsed.cli).toEqual({ version: '12.0.15' });
+      expect(parsed.packages).toBeNull();
+      expect(parsed.warnings).toEqual({});
+    });
+
+    it('returns packages: {} when package.json has no @nestjs/* dependencies', async () => {
+      vi.mocked(readFileSync).mockImplementation(() =>
+        JSON.stringify({
+          version: '1.0.0',
+          dependencies: { express: '^4.0.0' },
+        }),
+      );
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      await infoAction.handle({ json: true });
+
+      const parsed = JSON.parse(String(logSpy.mock.calls[0][0]));
+      expect(parsed.packages).toEqual({});
+      expect(parsed.warnings).toEqual({});
+    });
+
+    it('returns packageManager.version: null when manager.version() fails', async () => {
+      vi.mocked(PackageManagerFactory.find).mockResolvedValue({
+        name: 'NPM',
+        version: vi.fn().mockRejectedValue(new Error('not found')),
+      } as any);
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      await infoAction.handle({ json: true });
+
+      expect(errorSpy).not.toHaveBeenCalled();
+      const parsed = JSON.parse(String(logSpy.mock.calls[0][0]));
+      expect(parsed.system.packageManager).toEqual({
+        name: 'npm',
+        version: null,
+      });
+    });
+
+    it('includes grouped major-version warnings without padded UI names', async () => {
+      vi.mocked(readFileSync).mockImplementation(((filePath: string) => {
+        const normalized = String(filePath).replace(/\\/g, '/');
+        if (
+          normalized.endsWith('/package.json') &&
+          !normalized.includes('node_modules')
+        ) {
+          return JSON.stringify({
+            version: '12.0.15',
+            dependencies: {
+              '@nestjs/core': '^11.0.0',
+              '@nestjs/common': '^10.4.0',
+            },
+          });
+        }
+        throw new Error('ENOENT');
+      }) as any);
+
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      await infoAction.handle({ json: true });
+
+      const parsed = JSON.parse(String(logSpy.mock.calls[0][0]));
+      expect(parsed.warnings).toEqual({
+        '11': [{ packageName: '@nestjs/core', version: '11.0.0' }],
+        '10': [{ packageName: '@nestjs/common', version: '10.4.0' }],
+      });
+    });
+
+    it('keeps human-readable output when json is false', async () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+      await infoAction.handle({ json: false });
+
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(infoSpy).toHaveBeenCalled();
     });
   });
 });

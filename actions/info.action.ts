@@ -5,6 +5,7 @@ import { platform, release } from 'os';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
+import { InfoCommandContext } from '../commands/index.js';
 import {
   AbstractPackageManager,
   PackageManagerFactory,
@@ -49,11 +50,92 @@ export class InfoAction extends AbstractAction {
     '@nestjs/websockets',
   ];
 
-  public async handle() {
+  public async handle(context?: InfoCommandContext) {
     this.manager = await PackageManagerFactory.find();
+    if (context?.json) {
+      const report = await this.collectInfo();
+      console.log(JSON.stringify(report, null, 2));
+      return;
+    }
     this.displayBanner();
     await this.displaySystemInformation();
     await this.displayNestInformation();
+  }
+
+  private async collectInfo() {
+    let packageManagerVersion: string | null = null;
+    try {
+      packageManagerVersion = (await this.manager.version()).trim();
+    } catch {
+      packageManagerVersion = null;
+    }
+
+    let cliVersion: string | null = null;
+    try {
+      cliVersion =
+        JSON.parse(readFileSync(join(__dirname, '../package.json')).toString())
+          .version ?? null;
+    } catch {
+      cliVersion = null;
+    }
+
+    let packages: Record<string, string> | null = null;
+    const warnings: Record<
+      string,
+      Array<{ packageName: string; version: string }>
+    > = {};
+
+    try {
+      const dependencies = this.readProjectPackageDependencies();
+      const normalizedDependencies = this.collectNestDependencies(dependencies)
+        .map((dependency) => ({
+          ...dependency,
+          value:
+            typeof dependency.value === 'string'
+              ? dependency.value.replace(/^[\^~]/, '')
+              : String(dependency.value),
+        }))
+        .sort((a, b) => a.packageName.localeCompare(b.packageName));
+
+      packages = {};
+      for (const dependency of normalizedDependencies) {
+        packages[dependency.packageName] = dependency.value;
+      }
+
+      try {
+        const rawWarnings = this.buildNestVersionsWarningMessage(
+          normalizedDependencies,
+        );
+        for (const majorVersion of Object.keys(rawWarnings)) {
+          warnings[majorVersion] = rawWarnings[majorVersion].map(
+            ({ packageName, value }) => ({
+              packageName,
+              version: value,
+            }),
+          );
+        }
+      } catch {
+        // Leave warnings empty if version parsing fails
+      }
+    } catch {
+      packages = null;
+    }
+
+    return {
+      system: {
+        os: osName(platform(), release()) + ' ' + release(),
+        node: process.version,
+        packageManager: {
+          name: this.manager.name.toLowerCase(),
+          version: packageManagerVersion,
+        },
+      },
+      cli: {
+        version: cliVersion,
+      },
+      packages,
+      warnings,
+    };
   }
 
   private displayBanner() {
