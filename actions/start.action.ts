@@ -2,6 +2,7 @@ import { red } from 'ansis';
 import { ChildProcess, spawn, SpawnOptions } from 'child_process';
 import * as chokidar from 'chokidar';
 import * as fs from 'fs';
+import { constants } from 'os';
 import { join } from 'path';
 import { StartCommandContext } from '../commands/index.js';
 import { getTscConfigPath } from '../lib/compiler/helpers/get-tsc-config.path.js';
@@ -173,7 +174,9 @@ export class StartAction extends BuildAction {
         },
       );
       childProcessRef.on('exit', (code, signal) => {
-        process.exitCode = code;
+        // An app killed by a signal has no exit code: report it as a shell does
+        process.exitCode =
+          code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1);
         childProcessRef = undefined;
         // Exit explicitly when shutting down; in watch/cluster mode the
         // file watcher keeps the event loop alive and would otherwise

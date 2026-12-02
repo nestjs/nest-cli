@@ -609,6 +609,28 @@ describe('StartAction', () => {
       );
     });
 
+    it('should exit with 128 plus the signal number when the app is killed by one', () => {
+      const mockChild = createMockChild();
+      vi.mocked(spawn).mockReturnValue(mockChild);
+
+      const onSuccess = createHook(false);
+      onSuccess();
+      mockChild.emit('exit', null, 'SIGKILL');
+
+      expect(process.exitCode).toBe(137);
+    });
+
+    it('should exit with the exit code of the app', () => {
+      const mockChild = createMockChild();
+      vi.mocked(spawn).mockReturnValue(mockChild);
+
+      const onSuccess = createHook(false);
+      onSuccess();
+      mockChild.emit('exit', 3, null);
+
+      expect(process.exitCode).toBe(3);
+    });
+
     it('should report a clean exit as information rather than an error', () => {
       const mockChild = createMockChild();
       vi.mocked(spawn).mockReturnValue(mockChild);
