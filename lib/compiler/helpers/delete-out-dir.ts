@@ -26,11 +26,14 @@ export async function deleteOutDirIfEnabled(
   appName: string | undefined,
   dirPath: string,
   tsOptions?: ts.CompilerOptions,
+  options: Record<string, any> = {},
 ) {
   const isDeleteEnabled = getValueOrDefault<boolean>(
     configuration,
     'compilerOptions.deleteOutDir',
     appName,
+    'deleteOutDir',
+    options,
   );
   if (!isDeleteEnabled) {
     return;

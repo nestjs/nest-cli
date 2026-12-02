@@ -11,6 +11,7 @@ export interface BuildCommandContext {
   typeCheck?: boolean;
   emitDeclarations?: boolean;
   bundleDependencies?: boolean;
+  deleteOutDir?: boolean;
   silent?: boolean;
   preserveWatchOutput?: boolean;
   all: boolean;

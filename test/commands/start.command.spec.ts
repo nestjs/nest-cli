@@ -361,4 +361,25 @@ describe('StartCommand', () => {
       );
     });
   });
+
+  describe('--delete-out-dir / --no-delete-out-dir', () => {
+    it.each([
+      [[], undefined],
+      [['--delete-out-dir'], true],
+      [['--no-delete-out-dir'], false],
+      [['--delete-out-dir', '--no-delete-out-dir'], false],
+      [['--no-delete-out-dir', '--delete-out-dir'], true],
+    ])(
+      'forwards %j as %s without leaking into extraFlags',
+      async (flags, expected) => {
+        const program = buildProgram(action);
+
+        await program.parseAsync(['node', 'nest', 'start', ...flags]);
+
+        const context = action.handle.mock.calls[0][0];
+        expect(context.deleteOutDir).toBe(expected);
+        expect(context.extraFlags).toEqual([]);
+      },
+    );
+  });
 });

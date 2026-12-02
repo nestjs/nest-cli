@@ -743,4 +743,21 @@ describe('BuildAction - Rspack', () => {
       expect(WebpackCompiler).not.toHaveBeenCalled();
     });
   });
+
+  describe('CLI --delete-out-dir forwarding', () => {
+    it('forwards command options to deleteOutDirIfEnabled', async () => {
+      (buildAction as any).runSwc = vi.fn();
+      const options = { builder: 'swc', deleteOutDir: true };
+
+      await buildAction.runBuild([undefined], options, false, false);
+
+      expect(deleteOutDirIfEnabled).toHaveBeenCalledWith(
+        expect.anything(),
+        undefined,
+        'dist',
+        expect.anything(),
+        options,
+      );
+    });
+  });
 });

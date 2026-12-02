@@ -126,7 +126,13 @@ export class BuildAction extends AbstractAction {
     // wrote whenever projects share an outDir (the default monorepo layout):
     // a race under `--parallel`, and deterministic clobbering under `--all`.
     for (const { appName, outDir, tsOptions } of appBuildContexts) {
-      await deleteOutDirIfEnabled(configuration, appName, outDir, tsOptions);
+      await deleteOutDirIfEnabled(
+        configuration,
+        appName,
+        outDir,
+        tsOptions,
+        options,
+      );
     }
 
     this.warnOnIgnoredLibraryAssets(configuration, appNames);

@@ -41,6 +41,16 @@ export class BuildCommand extends AbstractCommand {
         () => false,
       )
       .option(
+        '--delete-out-dir',
+        'Delete the output directory before building.',
+        () => true,
+      )
+      .option(
+        '--no-delete-out-dir',
+        'Do not delete the output directory before building.',
+        () => false,
+      )
+      .option(
         '--emit-declarations',
         'Emit declaration files (.d.ts) when using SWC builder.',
       )
@@ -102,6 +112,7 @@ export class BuildCommand extends AbstractCommand {
           builder: options.tsc ? 'tsc' : options.builder,
           typeCheck: options.typeCheck,
           bundleDependencies: options.bundleDependencies,
+          deleteOutDir: options.deleteOutDir,
           // Left undefined when the flag is absent so `getValueOrDefault` can
           // still fall through to `compilerOptions.emitDeclarations`.
           emitDeclarations: options.emitDeclarations,

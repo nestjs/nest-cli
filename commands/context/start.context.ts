@@ -11,6 +11,7 @@ export interface StartCommandContext {
   typeCheck?: boolean;
   emitDeclarations?: boolean;
   bundleDependencies?: boolean;
+  deleteOutDir?: boolean;
   silent?: boolean;
   preserveWatchOutput?: boolean;
   debug?: boolean | string;

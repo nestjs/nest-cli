@@ -14,7 +14,8 @@ export function getValueOrDefault<T = any>(
     | 'builder'
     | 'typeCheck'
     | 'emitDeclarations'
-    | 'bundleDependencies',
+    | 'bundleDependencies'
+    | 'deleteOutDir',
   options: Record<string, any> = {},
   defaultValue?: T,
 ): T {

@@ -175,4 +175,61 @@ describe('deleteOutDirIfEnabled', () => {
       });
     });
   });
+
+  describe('CLI flag precedence', () => {
+    it('deletes outDir when CLI deleteOutDir is true even if config disables it', async () => {
+      const config = createConfiguration(false);
+      await deleteOutDirIfEnabled(config, undefined, 'dist', undefined, {
+        deleteOutDir: true,
+      });
+      expect(mockedRm).toHaveBeenCalledWith(fromProjectRoot('dist'), {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+      });
+    });
+
+    it('preserves outDir and tsBuildInfoFile when CLI deleteOutDir is false despite root and per-project config true', async () => {
+      const config = {
+        ...createConfiguration(true),
+        projects: {
+          api: {
+            type: 'application',
+            compilerOptions: { deleteOutDir: true },
+          },
+        },
+      } as Required<Configuration>;
+      const tsOptions = {
+        tsBuildInfoFile: './node_modules/.tmp/tsconfig.tsbuildinfo',
+      };
+
+      await deleteOutDirIfEnabled(config, 'api', 'dist', tsOptions, {
+        deleteOutDir: false,
+      });
+
+      expect(mockedRm).not.toHaveBeenCalled();
+    });
+
+    it('falls back to nest-cli.json when CLI deleteOutDir is undefined', async () => {
+      const config = createConfiguration(true);
+      await deleteOutDirIfEnabled(config, undefined, 'dist', undefined, {
+        deleteOutDir: undefined,
+      });
+      expect(mockedRm).toHaveBeenCalledWith(fromProjectRoot('dist'), {
+        recursive: true,
+        force: true,
+        maxRetries: 3,
+      });
+    });
+
+    it('enforces path confinement when CLI deleteOutDir is true', async () => {
+      const config = createConfiguration(false);
+      await expect(
+        deleteOutDirIfEnabled(config, undefined, '../../etc', undefined, {
+          deleteOutDir: true,
+        }),
+      ).rejects.toThrow(/outside of or equal to the project directory/);
+      expect(mockedRm).not.toHaveBeenCalled();
+    });
+  });
 });
