@@ -1,6 +1,6 @@
 import { builtinModules, createRequire } from 'module';
 import { join } from 'path';
-import type * as ts from 'typescript';
+import * as ts from 'typescript';
 import type nodeExternals from 'webpack-node-externals';
 import type { CompilerOptions } from '../../configuration/index.js';
 import { defaultTsconfigFilename } from '../../configuration/defaults.js';
@@ -11,6 +11,7 @@ import {
   isMissingOptionalPackage,
 } from './bundle-dependencies.js';
 import { appendTsExtension } from '../helpers/append-extension.js';
+import { requiresExplicitImportExtensions } from '../helpers/requires-explicit-import-extensions.js';
 import { MultiNestCompilerPlugins } from '../plugins/plugins-loader.js';
 import { isMissingLazyImport } from './lazy-imports.js';
 
@@ -78,6 +79,10 @@ export const rspackDefaultsFactory = (
       )
     : [];
   const ignoredOptionalPackages = new Set<string>();
+  const useExtensionAlias =
+    isEsm ||
+    (tsOptions !== undefined &&
+      requiresExplicitImportExtensions(tsOptions, ts));
 
   const rspackConfiguration: Record<string, any> = {
     entry: appendTsExtension(join(sourceRoot, entryFilename)),
@@ -155,7 +160,7 @@ export const rspackDefaultsFactory = (
     },
     resolve: {
       extensions: ['.tsx', '.ts', '.js'],
-      ...(isEsm && {
+      ...(useExtensionAlias && {
         extensionAlias: {
           '.js': ['.ts', '.js'],
           '.mjs': ['.mts', '.mjs'],

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createRequire as realCreateRequire } from 'module';
+import * as ts from 'typescript';
 import { rspackDefaultsFactory } from '../../../../lib/compiler/defaults/rspack-defaults.js';
 import { MultiNestCompilerPlugins } from '../../../../lib/compiler/plugins/plugins-loader.js';
 
@@ -500,6 +501,111 @@ describe('rspackDefaultsFactory', () => {
       );
 
       expect(mockNodeExternals).toHaveBeenCalledWith({});
+    });
+  });
+
+  describe('extensionAlias for nodenext / node16 CommonJS projects', () => {
+    it('should omit extensionAlias when isEsm is false and tsOptions is undefined', () => {
+      const config = rspackDefaultsFactory(
+        'src',
+        '',
+        'main',
+        false,
+        'tsconfig.json',
+        emptyPlugins,
+        false,
+      );
+
+      expect(config.resolve.extensionAlias).toBeUndefined();
+    });
+
+    it.each([
+      ['Node10', ts.ModuleResolutionKind.Node10],
+      ['Bundler', ts.ModuleResolutionKind.Bundler],
+    ])(
+      'should omit extensionAlias when isEsm is false and moduleResolution is %s',
+      (_, moduleResolution) => {
+        const config = rspackDefaultsFactory(
+          'src',
+          '',
+          'main',
+          false,
+          'tsconfig.json',
+          emptyPlugins,
+          false,
+          { moduleResolution },
+        );
+
+        expect(config.resolve.extensionAlias).toBeUndefined();
+      },
+    );
+
+    it.each([
+      ['NodeNext', ts.ModuleResolutionKind.NodeNext],
+      ['Node16', ts.ModuleResolutionKind.Node16],
+    ])(
+      'should enable extensionAlias and preserve CJS output when moduleResolution is %s',
+      (_, moduleResolution) => {
+        const config = rspackDefaultsFactory(
+          'src',
+          '',
+          'main',
+          false,
+          'tsconfig.json',
+          emptyPlugins,
+          false,
+          { moduleResolution },
+        );
+
+        expect(config.resolve.extensionAlias).toEqual({
+          '.js': ['.ts', '.js'],
+          '.mjs': ['.mts', '.mjs'],
+        });
+        expect(config.output.library).toEqual({ type: 'commonjs2' });
+        expect(config.experiments).toBeUndefined();
+        expect(config.module.rules[0].type).toBeUndefined();
+      },
+    );
+
+    it.each([
+      ['NodeNext', ts.ModuleKind.NodeNext],
+      ['Node16', ts.ModuleKind.Node16],
+    ])(
+      'should enable extensionAlias when module is %s and moduleResolution is omitted',
+      (_, moduleKind) => {
+        const config = rspackDefaultsFactory(
+          'src',
+          '',
+          'main',
+          false,
+          'tsconfig.json',
+          emptyPlugins,
+          false,
+          { module: moduleKind },
+        );
+
+        expect(config.resolve.extensionAlias).toEqual({
+          '.js': ['.ts', '.js'],
+          '.mjs': ['.mts', '.mjs'],
+        });
+      },
+    );
+
+    it('should keep extensionAlias enabled when isEsm is true and tsOptions is undefined', () => {
+      const config = rspackDefaultsFactory(
+        'src',
+        '',
+        'main',
+        false,
+        'tsconfig.json',
+        emptyPlugins,
+        true,
+      );
+
+      expect(config.resolve.extensionAlias).toEqual({
+        '.js': ['.ts', '.js'],
+        '.mjs': ['.mts', '.mjs'],
+      });
     });
   });
 });
