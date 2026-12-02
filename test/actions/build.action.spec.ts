@@ -288,6 +288,43 @@ describe('BuildAction - Rspack', () => {
     });
   });
 
+  describe('assets root', () => {
+    // A monorepo app tsconfig, as `nest g app` writes it
+    const rootDirOfCopiedAssets = async (builder: string) => {
+      const copyAssets = vi.fn();
+      (buildAction as any).createAssetsManager = vi.fn(() => ({
+        copyAssets,
+        closeWatchers: vi.fn().mockResolvedValue(undefined),
+      }));
+      (buildAction as any).tsConfigProvider = {
+        getByConfigFilename: vi.fn().mockReturnValue({
+          options: { outDir: 'dist/apps/api', rootDir: '../..' },
+          fileNames: ['apps/api/src/main.ts'],
+        }),
+      };
+      for (const method of ['runRspack', 'runWebpack', 'runSwc', 'runTsc']) {
+        (buildAction as any)[method] = vi.fn();
+      }
+
+      await buildAction.runBuild(['api'], { builder }, false, false);
+      return copyAssets.mock.calls[0][5];
+    };
+
+    it.each(['webpack', 'rspack'])(
+      'should copy the assets of a %s bundle relative to the source root',
+      async (builder) => {
+        expect(await rootDirOfCopiedAssets(builder)).toBeUndefined();
+      },
+    );
+
+    it.each(['tsc', 'swc'])(
+      'should copy the assets of a %s build relative to the tsconfig rootDir',
+      async (builder) => {
+        expect(await rootDirOfCopiedAssets(builder)).toBeDefined();
+      },
+    );
+  });
+
   describe('warnOnIgnoredLibraryAssets', () => {
     const configurationWithLibrary = (includeLibraryAssets?: string[]) =>
       makeConfiguration({
