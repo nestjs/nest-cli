@@ -294,5 +294,6 @@ function getNotAliasedPath(
     result = toEmittedPath(result, extensions, emittedPaths);
   }
   const resolvedPath = posix.relative(dirname(sf.fileName), result) || './';
-  return resolvedPath[0] === '.' ? resolvedPath : './' + resolvedPath;
+  // A path like `.generated/client` is a package name to Node
+  return /^\.\.?(\/|$)/.test(resolvedPath) ? resolvedPath : './' + resolvedPath;
 }
