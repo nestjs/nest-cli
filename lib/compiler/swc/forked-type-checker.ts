@@ -9,6 +9,14 @@ import {
 } from './constants.js';
 import { SwcCompilerExtras } from './swc-compiler.js';
 
+// Exit if the parent CLI terminates (including unhandled SIGINT/SIGTERM,
+// SIGKILL, or crashes) and the OS closes the IPC channel.
+if (typeof process.send === 'function' && !process.connected) {
+  process.exit(0);
+} else {
+  process.once('disconnect', () => process.exit(0));
+}
+
 const [tsConfigPath, appName, sourceRoot, plugins] = process.argv.slice(2);
 
 class ForkedTypeChecker extends BaseCompiler {
