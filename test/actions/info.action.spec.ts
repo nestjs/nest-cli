@@ -90,6 +90,20 @@ describe('InfoAction', () => {
     });
   });
 
+  describe('collectNestDependencies', () => {
+    it('should list only the packages of the @nestjs scope', () => {
+      const dependencies = (infoAction as any).collectNestDependencies({
+        '@nestjs/core': { version: '^11.0.0' },
+        '@nestjs-modules/mailer': { version: '^2.0.2' },
+        '@nestjsx/crud': { version: '^5.0.0' },
+      });
+
+      expect(
+        dependencies.map((dependency: any) => dependency.packageName),
+      ).toEqual(['@nestjs/core']);
+    });
+  });
+
   describe('buildNestVersionsWarningMessage', () => {
     it('should return an empty object for one or zero minor versions', () => {
       const dependencies = [
