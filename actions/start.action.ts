@@ -162,7 +162,7 @@ export class StartAction extends BuildAction {
     process.on('SIGTERM', signalHandler);
 
     const startChildProcess = () => {
-      childProcessRef = this.spawnChildProcess(
+      const child = this.spawnChildProcess(
         entryFile,
         sourceRoot,
         debugFlag,
@@ -173,7 +173,20 @@ export class StartAction extends BuildAction {
           envFile: options.envFile,
         },
       );
-      childProcessRef.on('exit', (code, signal) => {
+      childProcessRef = child;
+      child.on('error', (error) => {
+        console.error(`\n${ERROR_PREFIX} ${error.message}\n`);
+        // A failed spawn has no PID and will not emit 'exit'. Errors on a
+        // running child must leave it tracked so it can still be stopped.
+        if (child.pid === undefined && childProcessRef === child) {
+          childProcessRef = undefined;
+          process.exitCode = 1;
+          if (shuttingDown) {
+            process.exit(1);
+          }
+        }
+      });
+      child.on('exit', (code, signal) => {
         // An app killed by a signal has no exit code: report it as a shell does
         process.exitCode =
           code ?? (signal ? 128 + (constants.signals[signal] ?? 0) : 1);

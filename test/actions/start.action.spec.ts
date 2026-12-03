@@ -376,6 +376,40 @@ describe('StartAction', () => {
     });
   });
 
+  describe('createOnSuccessHook - child startup errors', () => {
+    it('reports a missing executable and allows the next watch build to start', () => {
+      const failedChild = createMockChild();
+      failedChild.pid = undefined;
+      vi.mocked(spawn)
+        .mockReturnValueOnce(failedChild)
+        .mockReturnValueOnce(createMockChild());
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const previousExitCode = process.exitCode;
+      const onSuccess = (startAction as any).createOnSuccessHook(
+        'main',
+        'src',
+        false,
+        'dist',
+        'custom-node',
+        { shell: false, watch: true },
+      );
+
+      try {
+        onSuccess();
+        failedChild.emit('error', new Error('spawn custom-node ENOENT'));
+        expect(error).toHaveBeenCalledWith(
+          expect.stringContaining('spawn custom-node ENOENT'),
+        );
+        expect(process.exitCode).toBe(1);
+
+        onSuccess();
+        expect(spawn).toHaveBeenCalledTimes(2);
+      } finally {
+        process.exitCode = previousExitCode;
+      }
+    });
+  });
+
   describe('createOnSuccessHook - parent exit on child exit during shutdown', () => {
     it('should call process.exit when child exits after SIGINT', () => {
       const mockChild = createMockChild();
