@@ -737,6 +737,53 @@ describe('BuildAction - Rspack', () => {
       expect(WebpackCompiler).not.toHaveBeenCalled();
     });
 
+    it('lets a per-project builder override root compilerOptions.webpack: true', async () => {
+      (buildAction as any).loader = {
+        load: vi.fn().mockResolvedValue(
+          makeConfiguration({
+            compilerOptions: {
+              webpack: true,
+              plugins: [],
+              assets: [],
+              manualRestart: false,
+            },
+            projects: {
+              api: {
+                type: 'application',
+                compilerOptions: { builder: 'swc' },
+              },
+            },
+          }),
+        ),
+      };
+      const runSwc = vi.fn();
+      (buildAction as any).runSwc = runSwc;
+
+      await buildAction.runBuild(['api'], {}, false, false);
+
+      expect(runSwc).toHaveBeenCalledTimes(1);
+      expect(WebpackCompiler).not.toHaveBeenCalled();
+    });
+
+    it('keeps per-project compilerOptions.webpack: true next to a per-project builder', async () => {
+      (buildAction as any).loader = {
+        load: vi.fn().mockResolvedValue(
+          makeConfiguration({
+            projects: {
+              api: {
+                type: 'application',
+                compilerOptions: { webpack: true, builder: 'swc' },
+              },
+            },
+          }),
+        ),
+      };
+
+      await buildAction.runBuild(['api'], {}, false, false);
+
+      expect(WebpackCompiler).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps compilerOptions.webpack: true when CLI --builder is omitted', async () => {
       (buildAction as any).loader = {
         load: vi.fn().mockResolvedValue(
