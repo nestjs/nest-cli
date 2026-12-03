@@ -15,7 +15,49 @@ import {
   scaffoldMonorepoWithDeps,
   spawnNest,
   waitFor,
+  writeFileContent,
 } from './helpers.js';
+
+describe('Build Command - composite TypeScript assets (e2e)', () => {
+  it.each([
+    { rootDir: undefined, emitDir: 'dist/src' },
+    { rootDir: 'src', emitDir: 'dist' },
+  ])(
+    'should copy assets alongside composite output in $emitDir',
+    ({ rootDir, emitDir }) => {
+      const dir = createTempDir('nest-e2e-composite-assets-');
+      const write = (file: string, content: string) =>
+        writeFileContent(path.join(dir, file), content);
+      try {
+        write(
+          'nest-cli.json',
+          JSON.stringify({
+            sourceRoot: 'app/src',
+            compilerOptions: { assets: ['*.txt'] },
+          }),
+        );
+        write(
+          'app/tsconfig.build.json',
+          JSON.stringify({
+            compilerOptions: { composite: true, rootDir, outDir: '../dist' },
+            include: ['src'],
+          }),
+        );
+        write('app/src/main.ts', 'export const ready = true;');
+        write('app/src/template.txt', 'template contents');
+
+        runNest('build --path app/tsconfig.build.json', dir);
+
+        expect(fileExists(path.join(dir, emitDir, 'main.js'))).toBe(true);
+        expect(
+          fs.readFileSync(path.join(dir, emitDir, 'template.txt'), 'utf8'),
+        ).toBe('template contents');
+      } finally {
+        removeTempDir(dir);
+      }
+    },
+  );
+});
 
 describe('Build Command (e2e)', () => {
   let tmpDir: string;
