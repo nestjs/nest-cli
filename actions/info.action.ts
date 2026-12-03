@@ -228,7 +228,7 @@ export class InfoAction extends AbstractAction {
   ): NestDependency[] {
     const nestDependencies: NestDependency[] = [];
     Object.keys(dependencies).forEach((key) => {
-      if (key.indexOf('@nestjs') > -1) {
+      if (key.startsWith('@nestjs/')) {
         nestDependencies.push({
           name: `${key.replace(/@nestjs\//, '').replace(/@.*/, '')} version`,
           value: this.readInstalledVersion(key) ?? dependencies[key].version,
