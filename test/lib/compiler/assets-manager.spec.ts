@@ -457,8 +457,6 @@ describe('AssetsManager', () => {
     });
 
     it('should not stall when the base directory of an asset glob does not exist', async () => {
-      // Chokidar never emits 'ready' for a path it cannot watch, which would
-      // make closeWatchers() hang forever.
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
       vi.mocked(existsSync).mockReturnValueOnce(false);
@@ -485,6 +483,69 @@ describe('AssetsManager', () => {
 
       warnSpy.mockRestore();
     });
+
+    it.each([
+      { watchMode: true, watchAssetsMode: false },
+      { watchMode: false, watchAssetsMode: true },
+    ])(
+      'should watch a missing asset directory in %j',
+      async ({ watchMode, watchAssetsMode }) => {
+        const watcher = new EventEmitter();
+        const close = vi.fn().mockResolvedValue(undefined);
+        vi.mocked(chokidar.watch).mockReturnValue(
+          Object.assign(watcher, { close }) as any,
+        );
+        vi.mocked(existsSync).mockImplementation(
+          (path) => !String(path).includes('generated'),
+        );
+        vi.mocked(getValueOrDefault)
+          .mockReturnValueOnce([
+            { include: 'generated/templates/*.hbs', watchAssets: watchMode },
+          ])
+          .mockReturnValueOnce([])
+          .mockReturnValueOnce('src')
+          .mockReturnValueOnce(false);
+
+        assetsManager.copyAssets(
+          {} as any,
+          undefined,
+          'dist',
+          watchAssetsMode,
+          undefined,
+          undefined,
+          watchMode,
+        );
+        vi.mocked(existsSync).mockReturnValue(true);
+
+        const sourceDir = join(process.cwd(), 'src').replaceAll('\\', '/');
+        expect(chokidar.watch).toHaveBeenCalledWith(
+          sourceDir,
+          expect.anything(),
+        );
+        const options = vi.mocked(chokidar.watch).mock.calls[0][1];
+        const ignore = options?.ignored as (
+          path: string,
+          stats: { isFile(): boolean; isDirectory(): boolean },
+        ) => boolean;
+        const directory = { isFile: () => false, isDirectory: () => true };
+        expect(ignore(`${sourceDir}/generated`, directory)).toBe(false);
+        expect(ignore(`${sourceDir}/generated/templates`, directory)).toBe(
+          false,
+        );
+        expect(ignore(`${sourceDir}/generated/other`, directory)).toBe(true);
+        watcher.emit('ready');
+        const template = join(
+          sourceDir,
+          'generated',
+          'templates',
+          'welcome.hbs',
+        );
+        watcher.emit('add', template);
+        expect(copyFileSync).toHaveBeenCalledWith(template, expect.any(String));
+        await assetsManager.closeWatchers();
+        expect(close).toHaveBeenCalledOnce();
+      },
+    );
 
     it('should ensure all add events fire before watcher is closed', async () => {
       const addedFiles: string[] = [];

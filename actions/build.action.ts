@@ -153,6 +153,7 @@ export class BuildAction extends AbstractAction {
         watchAssetsMode,
         onAssetChange,
         tsRootDir,
+        watchMode,
       );
 
       const typeCheck = getValueOrDefault<boolean>(

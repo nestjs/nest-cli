@@ -47,6 +47,7 @@ export class AssetsManager {
     watchAssetsMode: boolean,
     onSuccess?: () => void,
     rootDir?: string,
+    watchMode = false,
   ) {
     const assets =
       getValueOrDefault<Asset[]>(
@@ -170,7 +171,18 @@ export class AssetsManager {
           // the literal base directory of the glob instead, and let `ignored`
           // drop the files that the glob (or its "exclude") does not select.
           const { base } = splitPattern(item.glob);
-          if (!existsSync(base)) {
+          let watchRoot = base;
+          if ((watchMode || watchAssetsMode) && !existsSync(watchRoot)) {
+            // Start at an existing directory so Chokidar can see the full
+            // chain of missing directories as it is created.
+            let parent = dirname(watchRoot).replace(/\\/g, '/');
+            while (parent !== watchRoot) {
+              watchRoot = parent;
+              if (existsSync(watchRoot)) break;
+              parent = dirname(watchRoot).replace(/\\/g, '/');
+            }
+          }
+          if (!existsSync(watchRoot)) {
             console.warn(
               `The base directory "${base}" of the asset pattern "${item.glob}" ` +
                 `does not exist. Skipping watcher for this entry.`,
@@ -183,9 +195,15 @@ export class AssetsManager {
             item.restartOnChange === false ? undefined : debouncedOnSuccess;
           // prettier-ignore
           const watcher = chokidar
-            .watch(base, {
-              ignored: (path, stats) =>
-                stats?.isFile() === true && !this.isWatchedAsset(path, item),
+            .watch(watchRoot, {
+              ignored: (path, stats) => {
+                if (stats?.isFile()) return !this.isWatchedAsset(path, item);
+                if (watchRoot === base || !stats?.isDirectory()) return false;
+                const directory = path.replace(/\\/g, '/').replace(/\/$/, '');
+                return directory !== base &&
+                  !base.startsWith(`${directory}/`) &&
+                  !directory.startsWith(`${base}/`);
+              },
             })
             .on('add', (path: string) => {
               this.safeActionOnFile({ ...option, path, action: 'change' });
