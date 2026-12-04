@@ -1,4 +1,5 @@
 import { red } from 'ansis';
+import { dirname, resolve } from 'path';
 import { BuildCommandContext } from '../commands/index.js';
 import { AssetsManager } from '../lib/compiler/assets-manager.js';
 import { deleteOutDirIfEnabled } from '../lib/compiler/helpers/delete-out-dir.js';
@@ -119,6 +120,11 @@ export class BuildAction extends AbstractAction {
         options: tsOptions,
         fileNames: tsFileNames,
       } = this.tsConfigProvider.getByConfigFilename(pathToTsconfig);
+      const rootDir =
+        tsOptions.rootDir ??
+        (builder.type === 'tsc' && tsOptions.composite
+          ? dirname(resolve(pathToTsconfig))
+          : undefined);
       return {
         appName,
         builder,
@@ -129,7 +135,7 @@ export class BuildAction extends AbstractAction {
         // A bundler writes one file, so its assets stay relative to the source root
         tsRootDir:
           builder.type === 'tsc' || builder.type === 'swc'
-            ? getEffectiveRootDir(tsOptions.rootDir, tsFileNames)
+            ? getEffectiveRootDir(rootDir, tsFileNames)
             : undefined,
       };
     });
