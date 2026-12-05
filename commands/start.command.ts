@@ -86,6 +86,10 @@ export class StartCommand extends AbstractCommand {
         collect,
         [],
       )
+      .option(
+        '--watch-delay <ms>',
+        'In watch mode, restart the app only after rebuilds have paused for this many milliseconds, so a burst of file changes restarts it once (default: 0).',
+      )
       .description('Run Nest application.')
       .action(
         async (app: string, options: Record<string, any>, command: Command) => {
@@ -100,6 +104,23 @@ export class StartCommand extends AbstractCommand {
                 ` Invalid builder option: ${
                   options.builder
                 }. Available builders: ${AVAILABLE_BUILDERS.join(', ')}`,
+            );
+            process.exit(1);
+          }
+
+          const watchDelay =
+            options.watchDelay !== undefined
+              ? Number(options.watchDelay)
+              : undefined;
+          if (
+            watchDelay !== undefined &&
+            (options.watchDelay.trim() === '' ||
+              !Number.isFinite(watchDelay) ||
+              watchDelay < 0)
+          ) {
+            console.error(
+              ERROR_PREFIX +
+                ` Invalid --watch-delay option: ${options.watchDelay}. Expected a number of milliseconds (0 or more).`,
             );
             process.exit(1);
           }
@@ -132,6 +153,9 @@ export class StartCommand extends AbstractCommand {
             entryFile: options.entryFile,
             shell: !!options.shell,
             envFile: options.envFile ?? [],
+            // Left undefined when the flag is absent so `getValueOrDefault` can
+            // still fall through to `compilerOptions.watchDelay`.
+            watchDelay,
             extraFlags: getRemainingFlags(command),
           };
 
