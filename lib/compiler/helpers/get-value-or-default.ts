@@ -14,7 +14,8 @@ export function getValueOrDefault<T = any>(
     | 'builder'
     | 'typeCheck'
     | 'emitDeclarations'
-    | 'bundleDependencies',
+    | 'bundleDependencies'
+    | 'watchDelay',
   options: Record<string, any> = {},
   defaultValue?: T,
 ): T {

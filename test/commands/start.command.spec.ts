@@ -99,6 +99,59 @@ describe('StartCommand', () => {
     });
   });
 
+  describe('--watch-delay', () => {
+    it('leaves watchDelay undefined when the flag is absent', async () => {
+      // A materialized default would shadow compilerOptions.watchDelay.
+      const program = buildProgram(action);
+
+      await program.parseAsync(['node', 'nest', 'start']);
+
+      expect(action.handle).toHaveBeenCalledWith(
+        expect.objectContaining({ watchDelay: undefined }),
+      );
+    });
+
+    it.each([
+      ['2000', 2000],
+      ['0', 0],
+      ['1.5e3', 1500],
+    ])(
+      'forwards --watch-delay %s as the number %d',
+      async (value, expected) => {
+        const program = buildProgram(action);
+
+        await program.parseAsync([
+          'node',
+          'nest',
+          'start',
+          '--watch-delay',
+          value,
+        ]);
+
+        expect(action.handle).toHaveBeenCalledWith(
+          expect.objectContaining({ watchDelay: expected }),
+        );
+      },
+    );
+
+    it.each([['abc'], ['-1'], [''], ['Infinity']])(
+      'exits with code 1 when --watch-delay receives %o',
+      async (value) => {
+        const program = buildProgram(action);
+
+        await expect(
+          program.parseAsync(['node', 'nest', 'start', '--watch-delay', value]),
+        ).rejects.toBeInstanceOf(ProcessExitError);
+
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          expect.stringContaining(`Invalid --watch-delay option: ${value}`),
+        );
+        expect(action.handle).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('--emit-declarations', () => {
     it('leaves emitDeclarations undefined when the flag is absent', async () => {
       // A materialized `false` would win over compilerOptions.emitDeclarations

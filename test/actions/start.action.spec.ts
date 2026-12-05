@@ -729,6 +729,171 @@ describe('StartAction', () => {
     });
   });
 
+  describe('createOnSuccessHook - watch delay', () => {
+    const createHook = (watchDelay: number) =>
+      (startAction as any).createOnSuccessHook(
+        'main',
+        'src',
+        false,
+        'dist',
+        'node',
+        { shell: false, watch: true, watchDelay },
+      );
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.mocked(treeKillSync).mockClear();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      process.exitCode = undefined;
+    });
+
+    it('should start the app straight away on the first build', () => {
+      vi.mocked(spawn).mockReturnValue(createMockChild());
+
+      createHook(1000)();
+
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it('should restart once for a burst of rebuilds, after the last one', () => {
+      const firstChild = createMockChild();
+      const secondChild = createMockChild();
+      vi.mocked(spawn)
+        .mockReturnValueOnce(firstChild)
+        .mockReturnValueOnce(secondChild);
+      const onSuccess = createHook(1000);
+      onSuccess();
+
+      onSuccess();
+      vi.advanceTimersByTime(600);
+      onSuccess();
+      vi.advanceTimersByTime(600);
+      onSuccess('asset');
+      vi.advanceTimersByTime(999);
+      expect(treeKillSync).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+      firstChild.emit('exit', null, 'SIGTERM');
+      expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it('should start an app that has exited without waiting', () => {
+      const firstChild = createMockChild();
+      vi.mocked(spawn)
+        .mockReturnValueOnce(firstChild)
+        .mockReturnValueOnce(createMockChild());
+      const onSuccess = createHook(1000);
+      onSuccess();
+      firstChild.emit('exit', 1, null);
+
+      onSuccess();
+
+      expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it('should restart after every rebuild when the delay is 0', () => {
+      const firstChild = createMockChild();
+      vi.mocked(spawn)
+        .mockReturnValueOnce(firstChild)
+        .mockReturnValueOnce(createMockChild());
+      const onSuccess = createHook(0);
+      onSuccess();
+
+      onSuccess();
+
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+    });
+
+    it('should drop a pending restart on Ctrl+C', () => {
+      const mockChild = createMockChild();
+      vi.mocked(spawn).mockReturnValue(mockChild);
+      const onSuccess = createHook(1000);
+      onSuccess();
+      onSuccess();
+
+      const sigintHandler =
+        registeredHandlers['SIGINT'][registeredHandlers['SIGINT'].length - 1];
+      sigintHandler('SIGINT');
+      vi.runAllTimers();
+
+      expect(treeKillSync).not.toHaveBeenCalled();
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('handle - watch delay option', () => {
+    const delayOf = async (context: object, configuration: object = {}) => {
+      (startAction as any).loader = { load: vi.fn(() => configuration) };
+      const hook = vi
+        .spyOn(startAction as any, 'createOnSuccessHook')
+        .mockReturnValue(vi.fn());
+      vi.spyOn(startAction, 'runBuild').mockResolvedValue(undefined);
+      await startAction.handle({ watch: true, ...context } as any);
+      return (hook.mock.calls[0][5] as { watchDelay: number }).watchDelay;
+    };
+
+    it('should default to 0', async () => {
+      expect(await delayOf({})).toBe(0);
+    });
+
+    it('should read compilerOptions.watchDelay', async () => {
+      expect(await delayOf({}, { compilerOptions: { watchDelay: 2000 } })).toBe(
+        2000,
+      );
+    });
+
+    it('should read a per-project compilerOptions.watchDelay', async () => {
+      expect(
+        await delayOf(
+          { app: 'api' },
+          {
+            compilerOptions: { watchDelay: 2000 },
+            projects: { api: { compilerOptions: { watchDelay: 500 } } },
+          },
+        ),
+      ).toBe(500);
+    });
+
+    it('should let --watch-delay override the configuration', async () => {
+      expect(
+        await delayOf(
+          { watchDelay: 0 },
+          { compilerOptions: { watchDelay: 2000 } },
+        ),
+      ).toBe(0);
+    });
+
+    it.each([NaN, -1, '500'])(
+      'should exit with an error for a watch delay of %o',
+      async (watchDelay) => {
+        const exitSpy = vi
+          .spyOn(process, 'exit')
+          .mockImplementation((() => undefined) as never);
+        const consoleErrorSpy = vi
+          .spyOn(console, 'error')
+          .mockImplementation(() => {});
+        vi.spyOn(startAction, 'runBuild').mockResolvedValue(undefined);
+        (startAction as any).loader = {
+          load: vi.fn(() => ({ compilerOptions: { watchDelay } })),
+        };
+
+        await startAction.handle({ watch: true } as any);
+
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Invalid "watchDelay" option'),
+        );
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(startAction.runBuild).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('handle - watching env files', () => {
     const envFile = ['.env', '.env.local'];
     let watcher: EventEmitter;

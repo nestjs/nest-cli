@@ -85,6 +85,23 @@ export class StartAction extends BuildAction {
 
       const useShell = !!context.shell;
       const envFile = context.envFile ?? [];
+      const watchDelay = getValueOrDefault<number>(
+        configuration,
+        'compilerOptions.watchDelay',
+        appName,
+        'watchDelay',
+        context,
+        0,
+      );
+      if (
+        typeof watchDelay !== 'number' ||
+        !Number.isFinite(watchDelay) ||
+        watchDelay < 0
+      ) {
+        throw new Error(
+          `Invalid "watchDelay" option: ${JSON.stringify(watchDelay)}. Expected a number of milliseconds (0 or more).`,
+        );
+      }
 
       const onSuccess = this.createOnSuccessHook(
         entryFile,
@@ -96,6 +113,7 @@ export class StartAction extends BuildAction {
           shell: useShell,
           envFile,
           watch: isWatchEnabled,
+          watchDelay,
         },
       );
 
@@ -130,12 +148,14 @@ export class StartAction extends BuildAction {
       shell: boolean;
       envFile?: string[];
       watch?: boolean;
+      watchDelay?: number;
     },
   ) {
     let childProcessRef: ChildProcess | undefined;
     let shuttingDown = false;
     const envWatchers: chokidar.FSWatcher[] = [];
     let envRestartTimer: NodeJS.Timeout | undefined;
+    let delayedRestartTimer: NodeJS.Timeout | undefined;
     const killChildProcess = (child: ChildProcess | undefined) => {
       if (child?.pid !== undefined) {
         killProcessSync(child.pid);
@@ -147,6 +167,7 @@ export class StartAction extends BuildAction {
     const signalHandler = (signal: NodeJS.Signals) => {
       shuttingDown = true;
       clearTimeout(envRestartTimer);
+      clearTimeout(delayedRestartTimer);
       envWatchers.forEach((watcher) => void watcher.close());
       if (childProcessRef) {
         // Forward the signal to the child so async shutdown hooks
@@ -190,6 +211,26 @@ export class StartAction extends BuildAction {
     };
 
     const onSuccess = (source: 'build' | 'asset' = 'build') => {
+      if (shuttingDown) {
+        return;
+      }
+
+      clearTimeout(delayedRestartTimer);
+      delayedRestartTimer = undefined;
+      // Wait for rebuilds to settle only when there is a running app to
+      // disrupt: the first start, and a start after the app has exited,
+      // happen straight away.
+      if (options.watchDelay && childProcessRef) {
+        delayedRestartTimer = setTimeout(() => {
+          delayedRestartTimer = undefined;
+          restart(source);
+        }, options.watchDelay);
+        return;
+      }
+      restart(source);
+    };
+
+    const restart = (source: 'build' | 'asset') => {
       if (shuttingDown) {
         return;
       }
