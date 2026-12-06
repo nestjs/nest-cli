@@ -99,15 +99,15 @@ describe('StartCommand', () => {
     });
   });
 
-  describe('--watch-delay', () => {
-    it('leaves watchDelay undefined when the flag is absent', async () => {
-      // A materialized default would shadow compilerOptions.watchDelay.
+  describe('--restart-delay', () => {
+    it('leaves restartDelay undefined when the flag is absent', async () => {
+      // A materialized default would shadow compilerOptions.restartDelay.
       const program = buildProgram(action);
 
       await program.parseAsync(['node', 'nest', 'start']);
 
       expect(action.handle).toHaveBeenCalledWith(
-        expect.objectContaining({ watchDelay: undefined }),
+        expect.objectContaining({ restartDelay: undefined }),
       );
     });
 
@@ -116,7 +116,7 @@ describe('StartCommand', () => {
       ['0', 0],
       ['1.5e3', 1500],
     ])(
-      'forwards --watch-delay %s as the number %d',
+      'forwards --restart-delay %s as the number %d',
       async (value, expected) => {
         const program = buildProgram(action);
 
@@ -124,28 +124,34 @@ describe('StartCommand', () => {
           'node',
           'nest',
           'start',
-          '--watch-delay',
+          '--restart-delay',
           value,
         ]);
 
         expect(action.handle).toHaveBeenCalledWith(
-          expect.objectContaining({ watchDelay: expected }),
+          expect.objectContaining({ restartDelay: expected }),
         );
       },
     );
 
-    it.each([['abc'], ['-1'], [''], ['Infinity']])(
-      'exits with code 1 when --watch-delay receives %o',
+    it.each([['abc'], ['-1'], [''], ['Infinity'], ['2147483648']])(
+      'exits with code 1 when --restart-delay receives %o',
       async (value) => {
         const program = buildProgram(action);
 
         await expect(
-          program.parseAsync(['node', 'nest', 'start', '--watch-delay', value]),
+          program.parseAsync([
+            'node',
+            'nest',
+            'start',
+            '--restart-delay',
+            value,
+          ]),
         ).rejects.toBeInstanceOf(ProcessExitError);
 
         expect(exitSpy).toHaveBeenCalledWith(1);
         expect(consoleErrorSpy).toHaveBeenCalledWith(
-          expect.stringContaining(`Invalid --watch-delay option: ${value}`),
+          expect.stringContaining(`Invalid --restart-delay option: ${value}`),
         );
         expect(action.handle).not.toHaveBeenCalled();
       },

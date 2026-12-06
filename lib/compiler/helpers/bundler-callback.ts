@@ -19,6 +19,8 @@ export interface BundlerCallbackCompletion {
 export interface BundlerAfterCallbackOptions {
   bundlerName: string;
   onSuccess: (() => void) | undefined;
+  /** Called when a watch rebuild fails, see `WatchRestartHooks`. */
+  onBuildInvalidated?: () => void;
   assetsManager: AssetsManager;
   watchMode: boolean;
   watch: boolean | undefined;
@@ -32,6 +34,7 @@ export interface BundlerAfterCallbackOptions {
 export function createBundlerAfterCallback({
   bundlerName,
   onSuccess,
+  onBuildInvalidated,
   assetsManager,
   watchMode,
   watch,
@@ -90,7 +93,9 @@ export function createBundlerAfterCallback({
     }
 
     console.log(statsOutput);
-    if (!isWatch) {
+    if (isWatch) {
+      onBuildInvalidated?.();
+    } else {
       const failure = err ?? new Error(`${bundlerName} compilation failed.`);
       if (!onSuccess) {
         void closeWatchersSafely().finally(() => onComplete?.reject(failure));

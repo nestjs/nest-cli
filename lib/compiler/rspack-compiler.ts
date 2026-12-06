@@ -13,6 +13,7 @@ import {
   createBundlerAfterCallback,
 } from './helpers/bundler-callback.js';
 import { getValueOrDefault } from './helpers/get-value-or-default.js';
+import type { WatchRestartHooks } from './interfaces/watch-restart-hooks.interface.js';
 import {
   MultiNestCompilerPlugins,
   PluginsLoader,
@@ -28,7 +29,7 @@ export type RspackConfigFactory = (
 export type RspackConfigFactoryOrConfig =
   RspackConfigFactory | Record<string, any>;
 
-export type RspackCompilerExtras = {
+export type RspackCompilerExtras = WatchRestartHooks & {
   options: Record<string, any>;
   assetsManager: AssetsManager;
   rspackConfigFactoryOrConfig:
@@ -166,10 +167,13 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
         extras.assetsManager,
         extras.watchMode ?? false,
         watch,
+        undefined,
+        extras.onBuildInvalidated,
       );
       compiler.hooks.watchRun.tapAsync(
         'Rebuild info',
         (params: any, callback: () => void) => {
+          extras.onBuildInvalidated?.();
           console.log(`\n${INFO_PREFIX} Rspack is building your sources...\n`);
           callback();
         },
@@ -212,10 +216,12 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
     watchMode: boolean,
     watch: boolean | undefined,
     onComplete?: BundlerCallbackCompletion,
+    onBuildInvalidated?: () => void,
   ) {
     return createBundlerAfterCallback({
       bundlerName: 'Rspack',
       onSuccess,
+      onBuildInvalidated,
       assetsManager,
       watchMode,
       watch,

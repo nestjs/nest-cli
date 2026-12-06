@@ -12,6 +12,7 @@ import {
   createBundlerAfterCallback,
 } from './helpers/bundler-callback.js';
 import { getValueOrDefault } from './helpers/get-value-or-default.js';
+import type { WatchRestartHooks } from './interfaces/watch-restart-hooks.interface.js';
 import { PluginsLoader } from './plugins/plugins-loader.js';
 import type webpack from 'webpack';
 
@@ -41,7 +42,7 @@ export type WebpackConfigFactory = (
 export type WebpackConfigFactoryOrConfig =
   WebpackConfigFactory | webpack.Configuration;
 
-export type WebpackCompilerExtras = {
+export type WebpackCompilerExtras = WatchRestartHooks & {
   options: Record<string, any>;
   assetsManager: AssetsManager;
   webpackConfigFactoryOrConfig:
@@ -153,8 +154,11 @@ export class WebpackCompiler extends BaseCompiler<WebpackCompilerExtras> {
         extras.assetsManager,
         extras.watchMode ?? false,
         watch,
+        undefined,
+        extras.onBuildInvalidated,
       );
       compiler.hooks.watchRun.tapAsync('Rebuild info', (params, callback) => {
+        extras.onBuildInvalidated?.();
         console.log(`\n${INFO_PREFIX} Webpack is building your sources...\n`);
         callback();
       });
@@ -179,10 +183,12 @@ export class WebpackCompiler extends BaseCompiler<WebpackCompilerExtras> {
     watchMode: boolean,
     watch: boolean | undefined,
     onComplete?: BundlerCallbackCompletion,
+    onBuildInvalidated?: () => void,
   ) {
     return createBundlerAfterCallback({
       bundlerName: 'Webpack',
       onSuccess,
+      onBuildInvalidated,
       assetsManager,
       watchMode,
       watch,

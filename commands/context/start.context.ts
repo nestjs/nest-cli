@@ -19,6 +19,6 @@ export interface StartCommandContext {
   entryFile?: string;
   shell: boolean;
   envFile: string[];
-  watchDelay?: number;
+  restartDelay?: number;
   extraFlags: string[];
 }

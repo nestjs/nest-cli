@@ -421,6 +421,35 @@ describe('Rspack Compiler', () => {
       expect(mockRun).not.toHaveBeenCalled();
     });
 
+    it('should invalidate a pending restart when a watch rebuild starts or fails', () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      vi.mocked(getValueOrDefault)
+        .mockReturnValueOnce('main')
+        .mockReturnValueOnce('');
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const onBuildInvalidated = vi.fn();
+
+      compiler.run(
+        makeConfiguration(),
+        'tsconfig.json',
+        undefined,
+        { ...makeExtras({ watchMode: true }), onBuildInvalidated },
+        vi.fn(),
+      );
+      const watchRun = mockWatchRunTapAsync.mock.calls[0][1];
+      watchRun({}, vi.fn());
+      expect(onBuildInvalidated).toHaveBeenCalledTimes(1);
+
+      const afterCallback = mockWatch.mock.calls[0][1];
+      afterCallback(null, {
+        hasErrors: () => true,
+        toString: () => 'errors found',
+      });
+      expect(onBuildInvalidated).toHaveBeenCalledTimes(2);
+
+      logSpy.mockRestore();
+    });
+
     it('should call compiler.run when watchMode is false', () => {
       vi.mocked(existsSync).mockReturnValue(true);
       vi.mocked(getValueOrDefault)

@@ -362,6 +362,33 @@ describe('Webpack Compiler', () => {
     });
   });
 
+  describe('run (watch)', () => {
+    it('should invalidate a pending restart when a watch rebuild starts or fails', () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const onBuildInvalidated = vi.fn();
+
+      compiler.run(
+        makeConfiguration(),
+        'tsconfig.json',
+        undefined,
+        makeExtras({ watchMode: true, onBuildInvalidated }),
+        vi.fn(),
+      );
+      const watchRun = mockCompiler.hooks.watchRun.tapAsync.mock.calls[0][1];
+      watchRun({}, vi.fn());
+      expect(onBuildInvalidated).toHaveBeenCalledTimes(1);
+
+      const afterCallback = mockCompiler.watch.mock.calls[0][1];
+      afterCallback(null, {
+        hasErrors: () => true,
+        toString: () => 'errors found',
+      });
+      expect(onBuildInvalidated).toHaveBeenCalledTimes(2);
+
+      logSpy.mockRestore();
+    });
+  });
+
   describe('createAfterCallback', () => {
     const makeStats = (hasErrors: boolean) => ({
       hasErrors: () => hasErrors,
@@ -535,6 +562,30 @@ describe('Webpack Compiler', () => {
       expect(exitSpy).not.toHaveBeenCalled();
 
       exitSpy.mockRestore();
+      logSpy.mockRestore();
+    });
+
+    it('should call onBuildInvalidated when a watch rebuild fails', () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const onSuccess = vi.fn();
+      const onBuildInvalidated = vi.fn();
+      const callback = (compiler as any).createAfterCallback(
+        onSuccess,
+        makeAssetsManager(),
+        true,
+        false,
+        undefined,
+        onBuildInvalidated,
+      );
+
+      callback(null, makeStats(true));
+      expect(onBuildInvalidated).toHaveBeenCalledTimes(1);
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      callback(null, makeStats(false));
+      expect(onBuildInvalidated).toHaveBeenCalledTimes(1);
+      expect(onSuccess).toHaveBeenCalledTimes(1);
+
       logSpy.mockRestore();
     });
 

@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { maxRestartDelay } from '../lib/configuration/defaults.js';
 import { AVAILABLE_BUILDERS } from '../lib/configuration/index.js';
 import { ERROR_PREFIX } from '../lib/ui/index.js';
 import { getRemainingFlags } from '../lib/utils/remaining-flags.js';
@@ -87,7 +88,7 @@ export class StartCommand extends AbstractCommand {
         [],
       )
       .option(
-        '--watch-delay <ms>',
+        '--restart-delay <ms>',
         'In watch mode, restart the app only after rebuilds have paused for this many milliseconds, so a burst of file changes restarts it once (default: 0).',
       )
       .description('Run Nest application.')
@@ -108,19 +109,20 @@ export class StartCommand extends AbstractCommand {
             process.exit(1);
           }
 
-          const watchDelay =
-            options.watchDelay !== undefined
-              ? Number(options.watchDelay)
+          const restartDelay =
+            options.restartDelay !== undefined
+              ? Number(options.restartDelay)
               : undefined;
           if (
-            watchDelay !== undefined &&
-            (options.watchDelay.trim() === '' ||
-              !Number.isFinite(watchDelay) ||
-              watchDelay < 0)
+            restartDelay !== undefined &&
+            (options.restartDelay.trim() === '' ||
+              !Number.isFinite(restartDelay) ||
+              restartDelay < 0 ||
+              restartDelay > maxRestartDelay)
           ) {
             console.error(
               ERROR_PREFIX +
-                ` Invalid --watch-delay option: ${options.watchDelay}. Expected a number of milliseconds (0 or more).`,
+                ` Invalid --restart-delay option: ${options.restartDelay}. Expected a number of milliseconds from 0 to ${maxRestartDelay}.`,
             );
             process.exit(1);
           }
@@ -154,8 +156,8 @@ export class StartCommand extends AbstractCommand {
             shell: !!options.shell,
             envFile: options.envFile ?? [],
             // Left undefined when the flag is absent so `getValueOrDefault` can
-            // still fall through to `compilerOptions.watchDelay`.
-            watchDelay,
+            // still fall through to `compilerOptions.restartDelay`.
+            restartDelay,
             extraFlags: getRemainingFlags(command),
           };
 

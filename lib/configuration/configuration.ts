@@ -95,11 +95,16 @@ export interface CompilerOptions {
    * agents editing one file after another, format-on-save, refactors across
    * many files, code generators.
    *
-   * The first start, and a start after the app has exited, are not delayed.
-   * Defaults to `0` (restart after every rebuild). `--watch-delay` overrides
-   * it.
+   * Compilation is not delayed, only the restart. A rebuild that starts or
+   * fails within the window drops the pending restart, so the app is only
+   * restarted from a successful build (with the tsc, webpack and rspack
+   * builders). The first start, a start after the app has exited and a
+   * manual restart (`rs`) are not delayed.
+   *
+   * At most 2147483647 (the longest `setTimeout` delay). Defaults to `0`
+   * (restart after every rebuild). `--restart-delay` overrides it.
    */
-  watchDelay?: number;
+  restartDelay?: number;
   builder?: Builder;
   emitDeclarations?: boolean;
   /**
