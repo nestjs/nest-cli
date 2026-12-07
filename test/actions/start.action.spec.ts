@@ -729,6 +729,242 @@ describe('StartAction', () => {
     });
   });
 
+  describe('createOnSuccessHook - restart delay', () => {
+    const createHook = (restartDelay: number) =>
+      (startAction as any).createOnSuccessHook(
+        'main',
+        'src',
+        false,
+        'dist',
+        'node',
+        { shell: false, watch: true, restartDelay },
+      );
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.mocked(treeKillSync).mockClear();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      process.exitCode = undefined;
+    });
+
+    it('should start the app straight away on the first build', () => {
+      vi.mocked(spawn).mockReturnValue(createMockChild());
+
+      createHook(1000)();
+
+      expect(spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it('should restart once for a burst of rebuilds, after the last one', () => {
+      const firstChild = createMockChild();
+      const secondChild = createMockChild();
+      vi.mocked(spawn)
+        .mockReturnValueOnce(firstChild)
+        .mockReturnValueOnce(secondChild);
+      const onSuccess = createHook(1000);
+      onSuccess();
+
+      onSuccess();
+      vi.advanceTimersByTime(600);
+      onSuccess();
+      vi.advanceTimersByTime(600);
+      onSuccess('asset');
+      vi.advanceTimersByTime(999);
+      expect(treeKillSync).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+      firstChild.emit('exit', null, 'SIGTERM');
+      expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it('should start an app that has exited without waiting', () => {
+      const firstChild = createMockChild();
+      vi.mocked(spawn)
+        .mockReturnValueOnce(firstChild)
+        .mockReturnValueOnce(createMockChild());
+      const onSuccess = createHook(1000);
+      onSuccess();
+      firstChild.emit('exit', 1, null);
+
+      onSuccess();
+
+      expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it('should restart after every rebuild when the delay is 0', () => {
+      vi.mocked(spawn).mockReturnValueOnce(createMockChild());
+      const onSuccess = createHook(0);
+      onSuccess();
+
+      onSuccess();
+
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+    });
+
+    it('should say a restart is pending', () => {
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      vi.mocked(spawn).mockReturnValue(createMockChild());
+      const onSuccess = createHook(1000);
+      onSuccess();
+      expect(logSpy).not.toHaveBeenCalled();
+
+      onSuccess();
+
+      expect(logSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Restarting the application in 1000 ms'),
+      );
+    });
+
+    it('should drop a pending restart when a rebuild starts or fails', () => {
+      const firstChild = createMockChild();
+      vi.mocked(spawn)
+        .mockReturnValueOnce(firstChild)
+        .mockReturnValueOnce(createMockChild());
+      const onSuccess = createHook(1000);
+      onSuccess();
+
+      onSuccess();
+      vi.advanceTimersByTime(500);
+      onSuccess.restartHooks.onBuildInvalidated();
+      vi.advanceTimersByTime(5000);
+      expect(treeKillSync).not.toHaveBeenCalled();
+
+      // The next clean build schedules the restart again
+      onSuccess();
+      vi.advanceTimersByTime(1000);
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+      firstChild.emit('exit', null, 'SIGTERM');
+      expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it('should not delay a manual restart (rs)', () => {
+      const firstChild = createMockChild();
+      vi.mocked(spawn)
+        .mockReturnValueOnce(firstChild)
+        .mockReturnValueOnce(createMockChild());
+      const onSuccess = createHook(1000);
+      onSuccess();
+
+      onSuccess.restartHooks.onManualRestart();
+      // The recompilation that follows `rs` starts with a watch status
+      onSuccess.restartHooks.onBuildInvalidated();
+      onSuccess();
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+      firstChild.emit('exit', null, 'SIGTERM');
+      expect(spawn).toHaveBeenCalledTimes(2);
+
+      // Later rebuilds are delayed again
+      onSuccess();
+      expect(treeKillSync).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1000);
+      expect(treeKillSync).toHaveBeenCalledTimes(2);
+    });
+
+    it('should drop a pending restart on Ctrl+C', () => {
+      const mockChild = createMockChild();
+      vi.mocked(spawn).mockReturnValue(mockChild);
+      const onSuccess = createHook(1000);
+      onSuccess();
+      onSuccess();
+
+      const sigintHandler =
+        registeredHandlers['SIGINT'][registeredHandlers['SIGINT'].length - 1];
+      sigintHandler('SIGINT');
+      vi.runAllTimers();
+
+      expect(treeKillSync).not.toHaveBeenCalled();
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(spawn).mock.results[0].value).toBe(mockChild);
+    });
+  });
+
+  describe('handle - restart delay option', () => {
+    it('should hand the restart hooks to the build', async () => {
+      (startAction as any).loader = { load: vi.fn(() => ({})) };
+      const runBuild = vi
+        .spyOn(startAction, 'runBuild')
+        .mockResolvedValue(undefined);
+
+      await startAction.handle({ watch: true } as any);
+
+      expect(runBuild.mock.calls[0][7]).toEqual({
+        onBuildInvalidated: expect.any(Function),
+        onManualRestart: expect.any(Function),
+      });
+    });
+
+    const delayOf = async (context: object, configuration: object = {}) => {
+      (startAction as any).loader = { load: vi.fn(() => configuration) };
+      const hook = vi
+        .spyOn(startAction as any, 'createOnSuccessHook')
+        .mockReturnValue(vi.fn());
+      vi.spyOn(startAction, 'runBuild').mockResolvedValue(undefined);
+      await startAction.handle({ watch: true, ...context } as any);
+      return (hook.mock.calls[0][5] as { restartDelay: number }).restartDelay;
+    };
+
+    it('should default to 0', async () => {
+      expect(await delayOf({})).toBe(0);
+    });
+
+    it('should read compilerOptions.restartDelay', async () => {
+      expect(
+        await delayOf({}, { compilerOptions: { restartDelay: 2000 } }),
+      ).toBe(2000);
+    });
+
+    it('should read a per-project compilerOptions.restartDelay', async () => {
+      expect(
+        await delayOf(
+          { app: 'api' },
+          {
+            compilerOptions: { restartDelay: 2000 },
+            projects: { api: { compilerOptions: { restartDelay: 500 } } },
+          },
+        ),
+      ).toBe(500);
+    });
+
+    it('should let --restart-delay override the configuration', async () => {
+      expect(
+        await delayOf(
+          { restartDelay: 0 },
+          { compilerOptions: { restartDelay: 2000 } },
+        ),
+      ).toBe(0);
+    });
+
+    it.each([NaN, -1, '500', 2_147_483_648])(
+      'should exit with an error for a restart delay of %o',
+      async (restartDelay) => {
+        const exitSpy = vi
+          .spyOn(process, 'exit')
+          .mockImplementation((() => undefined) as never);
+        const consoleErrorSpy = vi
+          .spyOn(console, 'error')
+          .mockImplementation(() => {});
+        vi.spyOn(startAction, 'runBuild').mockResolvedValue(undefined);
+        (startAction as any).loader = {
+          load: vi.fn(() => ({ compilerOptions: { restartDelay } })),
+        };
+
+        await startAction.handle({ watch: true } as any);
+
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Invalid "restartDelay" option'),
+        );
+        expect(exitSpy).toHaveBeenCalledWith(1);
+        expect(startAction.runBuild).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('handle - watching env files', () => {
     const envFile = ['.env', '.env.local'];
     let watcher: EventEmitter;

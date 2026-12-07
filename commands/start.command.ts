@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { maxRestartDelay } from '../lib/configuration/defaults.js';
 import { AVAILABLE_BUILDERS } from '../lib/configuration/index.js';
 import { ERROR_PREFIX } from '../lib/ui/index.js';
 import { getRemainingFlags } from '../lib/utils/remaining-flags.js';
@@ -86,6 +87,10 @@ export class StartCommand extends AbstractCommand {
         collect,
         [],
       )
+      .option(
+        '--restart-delay <ms>',
+        'In watch mode, restart the app only after rebuilds have paused for this many milliseconds, so a burst of file changes restarts it once (default: 0).',
+      )
       .description('Run Nest application.')
       .action(
         async (app: string, options: Record<string, any>, command: Command) => {
@@ -100,6 +105,24 @@ export class StartCommand extends AbstractCommand {
                 ` Invalid builder option: ${
                   options.builder
                 }. Available builders: ${AVAILABLE_BUILDERS.join(', ')}`,
+            );
+            process.exit(1);
+          }
+
+          const restartDelay =
+            options.restartDelay !== undefined
+              ? Number(options.restartDelay)
+              : undefined;
+          if (
+            restartDelay !== undefined &&
+            (options.restartDelay.trim() === '' ||
+              !Number.isFinite(restartDelay) ||
+              restartDelay < 0 ||
+              restartDelay > maxRestartDelay)
+          ) {
+            console.error(
+              ERROR_PREFIX +
+                ` Invalid --restart-delay option: ${options.restartDelay}. Expected a number of milliseconds from 0 to ${maxRestartDelay}.`,
             );
             process.exit(1);
           }
@@ -132,6 +155,9 @@ export class StartCommand extends AbstractCommand {
             entryFile: options.entryFile,
             shell: !!options.shell,
             envFile: options.envFile ?? [],
+            // Left undefined when the flag is absent so `getValueOrDefault` can
+            // still fall through to `compilerOptions.restartDelay`.
+            restartDelay,
             extraFlags: getRemainingFlags(command),
           };
 

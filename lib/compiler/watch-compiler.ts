@@ -9,6 +9,7 @@ import {
 } from './helpers/manual-restart.js';
 import { TsConfigProvider } from './helpers/tsconfig-provider.js';
 import { tsconfigPathsBeforeHookFactory } from './hooks/tsconfig-paths.hook.js';
+import type { WatchRestartHooks } from './interfaces/watch-restart-hooks.interface.js';
 import {
   MultiNestCompilerPlugins,
   PluginsLoader,
@@ -21,7 +22,7 @@ type TypescriptWatchCompilerExtras = {
    * file will be used instead.
    */
   preserveWatchOutput: boolean | undefined;
-};
+} & WatchRestartHooks;
 
 export class WatchCompiler extends BaseCompiler<TypescriptWatchCompilerExtras> {
   constructor(
@@ -70,7 +71,11 @@ export class WatchCompiler extends BaseCompiler<TypescriptWatchCompilerExtras> {
       tsBin.sys,
       createProgram,
       this.createDiagnosticReporter(origDiagnosticReporter),
-      this.createWatchStatusChanged(origWatchStatusReporter, onSuccess),
+      this.createWatchStatusChanged(
+        origWatchStatusReporter,
+        onSuccess,
+        extras.onBuildInvalidated,
+      ),
     );
 
     const manualRestart = getValueOrDefault(
@@ -91,6 +96,7 @@ export class WatchCompiler extends BaseCompiler<TypescriptWatchCompilerExtras> {
 
     if (manualRestart) {
       listenForManualRestart(() => {
+        extras.onManualRestart?.();
         watchProgram.close();
         this.run(configuration, tsConfigPath, appName, extras, onSuccess);
       });
@@ -183,19 +189,25 @@ export class WatchCompiler extends BaseCompiler<TypescriptWatchCompilerExtras> {
   private createWatchStatusChanged(
     watchStatusReporter: (diagnostic: ts.Diagnostic, ...args: any[]) => any,
     onSuccess?: () => void,
+    onBuildInvalidated?: () => void,
   ) {
     return function (this: any, diagnostic: ts.Diagnostic, ...args: any[]) {
+      // Report the status first, so whatever the hooks print comes after it
+      const result = watchStatusReporter.call(this, diagnostic, ...args);
       const messageText = diagnostic && diagnostic.messageText;
       const noErrorsMessage = 'Found 0 errors';
       if (
         messageText &&
         (messageText as string).includes &&
-        (messageText as string).includes(noErrorsMessage) &&
-        onSuccess
+        (messageText as string).includes(noErrorsMessage)
       ) {
-        onSuccess();
+        onSuccess?.();
+      } else {
+        // Any other status is a compilation starting or one that found
+        // errors: neither leaves a clean build to restart the app from.
+        onBuildInvalidated?.();
       }
-      return watchStatusReporter.call(this, diagnostic, ...args);
+      return result;
     };
   }
 }

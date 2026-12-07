@@ -130,6 +130,18 @@ describe('WatchCompiler', () => {
       expect(watchProgram.close).toHaveBeenCalledTimes(1);
       expect(tsBin.createWatchProgram).toHaveBeenCalledTimes(2);
     });
+
+    it('reports the restart request before recompiling', () => {
+      configuration = makeConfiguration(true);
+      const onManualRestart = vi.fn(() => {
+        expect(watchProgram.close).not.toHaveBeenCalled();
+      });
+
+      run({ preserveWatchOutput: undefined, onManualRestart } as any);
+      vi.mocked(listenForManualRestart).mock.calls[0][0]();
+
+      expect(onManualRestart).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('watch status reporting', () => {
@@ -193,6 +205,47 @@ describe('WatchCompiler', () => {
         expect(onSuccess).not.toHaveBeenCalled();
       },
     );
+
+    describe('onBuildInvalidated', () => {
+      const statusReporterWith = (onSuccess = vi.fn()) => {
+        const onBuildInvalidated = vi.fn();
+        compiler.run(
+          configuration,
+          'tsconfig.json',
+          undefined,
+          { preserveWatchOutput: undefined, onBuildInvalidated },
+          onSuccess,
+        );
+        return {
+          report: tsBin.createWatchCompilerHost.mock.calls[0][5],
+          onBuildInvalidated,
+          onSuccess,
+        };
+      };
+
+      it.each([
+        'Starting compilation in watch mode...',
+        'File change detected. Starting incremental compilation...',
+        'Found 1 error. Watching for file changes.',
+        'Found 10 errors. Watching for file changes.',
+      ])('is called for the status %o', (messageText) => {
+        const { report, onBuildInvalidated, onSuccess } = statusReporterWith();
+
+        report({ messageText });
+
+        expect(onBuildInvalidated).toHaveBeenCalledTimes(1);
+        expect(onSuccess).not.toHaveBeenCalled();
+      });
+
+      it('is not called when a compilation reports zero errors', () => {
+        const { report, onBuildInvalidated, onSuccess } = statusReporterWith();
+
+        report({ messageText: 'Found 0 errors. Watching for file changes.' });
+
+        expect(onBuildInvalidated).not.toHaveBeenCalled();
+        expect(onSuccess).toHaveBeenCalledTimes(1);
+      });
+    });
 
     it('tolerates a non-string diagnostic message', () => {
       expect(() =>

@@ -28,6 +28,11 @@ export const defaultTsconfigFilename = getDefaultTsconfigPath();
 export const defaultWebpackConfigFilename = 'webpack.config.js';
 export const defaultRspackConfigFilename = 'rspack.config.js';
 export const defaultOutDir = 'dist';
+/**
+ * The longest `restartDelay` accepted: `setTimeout` turns anything above a
+ * signed 32-bit integer into a 1 ms delay.
+ */
+export const maxRestartDelay = 2_147_483_647;
 export const defaultGitIgnore = `# compiled output
 /dist
 /node_modules

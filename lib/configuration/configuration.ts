@@ -87,6 +87,24 @@ export interface CompilerOptions {
   deleteOutDir?: boolean;
   allowOutsidePaths?: boolean;
   manualRestart?: boolean;
+  /**
+   * In watch mode, how long (in milliseconds) rebuilds must pause before the
+   * running app is restarted. Each rebuild within the window starts the wait
+   * again, so a burst of file changes restarts the app once instead of once
+   * per change. Useful when files change in quick succession: AI coding
+   * agents editing one file after another, format-on-save, refactors across
+   * many files, code generators.
+   *
+   * Compilation is not delayed, only the restart. A rebuild that starts or
+   * fails within the window drops the pending restart, so the app is only
+   * restarted from a successful build (with the tsc, webpack and rspack
+   * builders). The first start, a start after the app has exited and a
+   * manual restart (`rs`) are not delayed.
+   *
+   * At most 2147483647 (the longest `setTimeout` delay). Defaults to `0`
+   * (restart after every rebuild). `--restart-delay` overrides it.
+   */
+  restartDelay?: number;
   builder?: Builder;
   emitDeclarations?: boolean;
   /**

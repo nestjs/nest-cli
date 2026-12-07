@@ -7,9 +7,11 @@ import { join } from 'path';
 import { StartCommandContext } from '../commands/index.js';
 import { getTscConfigPath } from '../lib/compiler/helpers/get-tsc-config.path.js';
 import { getValueOrDefault } from '../lib/compiler/helpers/get-value-or-default.js';
+import type { WatchRestartHooks } from '../lib/compiler/interfaces/watch-restart-hooks.interface.js';
 import {
   defaultConfiguration,
   defaultOutDir,
+  maxRestartDelay,
 } from '../lib/configuration/defaults.js';
 import { ERROR_PREFIX, INFO_PREFIX } from '../lib/ui/index.js';
 import { treeKillSync as killProcessSync } from '../lib/utils/tree-kill.js';
@@ -85,6 +87,24 @@ export class StartAction extends BuildAction {
 
       const useShell = !!context.shell;
       const envFile = context.envFile ?? [];
+      const restartDelay = getValueOrDefault<number>(
+        configuration,
+        'compilerOptions.restartDelay',
+        appName,
+        'restartDelay',
+        context,
+        0,
+      );
+      if (
+        typeof restartDelay !== 'number' ||
+        !Number.isFinite(restartDelay) ||
+        restartDelay < 0 ||
+        restartDelay > maxRestartDelay
+      ) {
+        throw new Error(
+          `Invalid "restartDelay" option: ${JSON.stringify(restartDelay)}. Expected a number of milliseconds from 0 to ${maxRestartDelay}.`,
+        );
+      }
 
       const onSuccess = this.createOnSuccessHook(
         entryFile,
@@ -96,6 +116,7 @@ export class StartAction extends BuildAction {
           shell: useShell,
           envFile,
           watch: isWatchEnabled,
+          restartDelay,
         },
       );
 
@@ -107,6 +128,7 @@ export class StartAction extends BuildAction {
         !!debugFlag,
         onSuccess,
         () => onSuccess('asset'),
+        onSuccess.restartHooks,
       );
     } catch (err) {
       if (err instanceof Error) {
@@ -130,12 +152,19 @@ export class StartAction extends BuildAction {
       shell: boolean;
       envFile?: string[];
       watch?: boolean;
+      restartDelay?: number;
     },
   ) {
     let childProcessRef: ChildProcess | undefined;
     let shuttingDown = false;
     const envWatchers: chokidar.FSWatcher[] = [];
     let envRestartTimer: NodeJS.Timeout | undefined;
+    let pendingRestartTimer: NodeJS.Timeout | undefined;
+    let restartImmediately = false;
+    const cancelPendingRestart = () => {
+      clearTimeout(pendingRestartTimer);
+      pendingRestartTimer = undefined;
+    };
     const killChildProcess = (child: ChildProcess | undefined) => {
       if (child?.pid !== undefined) {
         killProcessSync(child.pid);
@@ -147,6 +176,7 @@ export class StartAction extends BuildAction {
     const signalHandler = (signal: NodeJS.Signals) => {
       shuttingDown = true;
       clearTimeout(envRestartTimer);
+      clearTimeout(pendingRestartTimer);
       envWatchers.forEach((watcher) => void watcher.close());
       if (childProcessRef) {
         // Forward the signal to the child so async shutdown hooks
@@ -194,6 +224,29 @@ export class StartAction extends BuildAction {
         return;
       }
 
+      cancelPendingRestart();
+      // Wait for rebuilds to settle only when there is a running app to
+      // disrupt: the first start, a start after the app has exited and a
+      // restart the user asked for (`rs`) happen straight away.
+      if (options.restartDelay && childProcessRef && !restartImmediately) {
+        console.log(
+          `${INFO_PREFIX} Restarting the application in ${options.restartDelay} ms unless more changes come in...`,
+        );
+        pendingRestartTimer = setTimeout(() => {
+          pendingRestartTimer = undefined;
+          restart(source);
+        }, options.restartDelay);
+        return;
+      }
+      restartImmediately = false;
+      restart(source);
+    };
+
+    const restart = (source: 'build' | 'asset') => {
+      if (shuttingDown) {
+        return;
+      }
+
       clearTimeout(envRestartTimer);
       if (
         source === 'build' &&
@@ -237,7 +290,15 @@ export class StartAction extends BuildAction {
         startChildProcess();
       }
     };
-    return onSuccess;
+    const restartHooks: WatchRestartHooks = {
+      // A rebuild that starts or fails leaves no clean build to restart onto:
+      // the next successful build schedules the restart again.
+      onBuildInvalidated: cancelPendingRestart,
+      onManualRestart: () => {
+        restartImmediately = true;
+      },
+    };
+    return Object.assign(onSuccess, { restartHooks });
   }
 
   /**

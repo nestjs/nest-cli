@@ -13,6 +13,7 @@ import {
   TsConfigProvider,
   TsConfigProviderOutput,
 } from '../lib/compiler/helpers/tsconfig-provider.js';
+import type { WatchRestartHooks } from '../lib/compiler/interfaces/watch-restart-hooks.interface.js';
 import { PluginsLoader } from '../lib/compiler/plugins/plugins-loader.js';
 import { TypeScriptBinaryLoader } from '../lib/compiler/typescript-loader.js';
 import {
@@ -72,6 +73,7 @@ export class BuildAction extends AbstractAction {
     isDebugEnabled = false,
     onSuccess?: () => void,
     onAssetChange = onSuccess,
+    watchRestartHooks: WatchRestartHooks = {},
   ) {
     const configFileName = options.config as string | undefined;
     const configuration = await this.loader.load(configFileName);
@@ -225,6 +227,7 @@ export class BuildAction extends AbstractAction {
               appName,
               onSuccess,
               assetsManager,
+              watchRestartHooks,
             );
             break;
           case 'webpack':
@@ -237,6 +240,7 @@ export class BuildAction extends AbstractAction {
               watchMode,
               onSuccess,
               assetsManager,
+              watchRestartHooks,
             );
             break;
           case 'rspack':
@@ -250,6 +254,7 @@ export class BuildAction extends AbstractAction {
               watchMode,
               onSuccess,
               assetsManager,
+              watchRestartHooks,
             );
             break;
           case 'swc':
@@ -354,6 +359,7 @@ export class BuildAction extends AbstractAction {
     watchMode: boolean,
     onSuccess: (() => void) | undefined,
     assetsManager: AssetsManager,
+    watchRestartHooks: WatchRestartHooks = {},
   ) {
     const { WebpackCompiler } =
       await import('../lib/compiler/webpack-compiler.js');
@@ -379,6 +385,7 @@ export class BuildAction extends AbstractAction {
         debug,
         watchMode,
         assetsManager,
+        ...watchRestartHooks,
       },
       onSuccess,
     );
@@ -392,6 +399,7 @@ export class BuildAction extends AbstractAction {
     appName: string | undefined,
     onSuccess: (() => void) | undefined,
     assetsManager: AssetsManager,
+    watchRestartHooks: WatchRestartHooks = {},
   ) {
     if (watchMode) {
       const { WatchCompiler } =
@@ -407,7 +415,10 @@ export class BuildAction extends AbstractAction {
         appName,
         // Left undefined when the flag is absent so `WatchCompiler` can
         // fall through to the tsconfig 'preserveWatchOutput' option.
-        { preserveWatchOutput: options.preserveWatchOutput },
+        {
+          preserveWatchOutput: options.preserveWatchOutput,
+          ...watchRestartHooks,
+        },
         onSuccess,
       );
     } else {
@@ -449,6 +460,7 @@ export class BuildAction extends AbstractAction {
     watchMode: boolean,
     onSuccess: (() => void) | undefined,
     assetsManager: AssetsManager,
+    watchRestartHooks: WatchRestartHooks = {},
   ) {
     const { RspackCompiler } =
       await import('../lib/compiler/rspack-compiler.js');
@@ -474,6 +486,7 @@ export class BuildAction extends AbstractAction {
         watchMode,
         tsOptions,
         assetsManager,
+        ...watchRestartHooks,
       },
       onSuccess,
     );
