@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -210,7 +210,77 @@ describe('recursive directory watcher', () => {
         expect(onAdd).not.toHaveBeenCalledWith(join(dir, 'existing.ts'));
       },
     );
+
+    it(
+      'should report a removed file through onUnlink once',
+      FS_EVENT_TEST_OPTIONS,
+      async () => {
+        const file = join(dir, 'gone.ts');
+        writeFileSync(file, 'export const a = 1;\n');
+
+        const onUnlink = vi.fn();
+        watcher = await watchDirectoryRecursively(dir, {
+          extensions: ['.ts'],
+          onUnlink,
+        });
+
+        unlinkSync(file);
+
+        await waitFor(() => expect(onUnlink).toHaveBeenCalledWith(file));
+        expect(onUnlink).toHaveBeenCalledTimes(1);
+      },
+    );
   });
+
+  it.runIf(supportsNativeRecursiveWatch())(
+    'should report a known file that is missing from the next scan through onUnlink once',
+    FS_EVENT_TEST_OPTIONS,
+    async () => {
+      const file = join(dir, 'gone.ts');
+      writeFileSync(file, 'export const a = 1;\n');
+
+      const onUnlink = vi.fn();
+      watcher = await watchDirectoryRecursively(dir, {
+        extensions: ['.ts'],
+        onUnlink,
+      });
+
+      unlinkSync(file);
+
+      await waitFor(() => expect(onUnlink).toHaveBeenCalledWith(file));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(onUnlink).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.runIf(supportsNativeRecursiveWatch())(
+    'should report a file that vanished while waiting to settle through onUnlink once',
+    FS_EVENT_TEST_OPTIONS,
+    async () => {
+      const file = join(dir, 'busy.ts');
+      writeFileSync(file, 'export const a = 1;\n');
+
+      const onUnlink = vi.fn();
+      const onChange = vi.fn();
+      // The huge stability threshold keeps the file pending, so the 10ms poll
+      // (not the 100ms rescan) is the first to notice that it is gone.
+      watcher = await watchDirectoryRecursively(dir, {
+        extensions: ['.ts'],
+        onUnlink,
+        onChange,
+        stabilityThreshold: 60_000,
+      });
+
+      writeFileSync(file, 'export const a = 2;\n');
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      unlinkSync(file);
+
+      await waitFor(() => expect(onUnlink).toHaveBeenCalledWith(file));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(onUnlink).toHaveBeenCalledTimes(1);
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
 
   it.runIf(supportsNativeRecursiveWatch())(
     'should re-arm after the watched directory is removed and recreated',
