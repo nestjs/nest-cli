@@ -17,7 +17,7 @@ import {
 
 /**
  * Runs the `tsc` builder against the native TypeScript compiler
- * (`typescript@beta`, 7.1+). The suite skips itself when the prerelease
+ * (`typescript@rc`, 7.1+). The suite skips itself when the prerelease
  * cannot be installed (offline CI) or no longer exposes the program API,
  * rather than failing the whole e2e job on upstream churn.
  */
@@ -30,10 +30,10 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     tmpDir = createTempDir('nest-e2e-ts7-');
     appPath = scaffoldAppWithDeps(tmpDir, 'ts7-app');
     try {
-      npmInstall(appPath, '--save-dev typescript@beta');
+      npmInstall(appPath, '--save-dev typescript@rc');
     } catch (error) {
       console.warn(
-        `TypeScript 7 e2e skipped: typescript@beta install failed: ${error}`,
+        `TypeScript 7 e2e skipped: typescript@rc install failed: ${error}`,
       );
       return;
     }
