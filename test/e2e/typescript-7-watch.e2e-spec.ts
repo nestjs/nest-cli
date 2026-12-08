@@ -319,7 +319,15 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
         ),
       ]);
 
-      await waitFor(() => output(`pgrep -g ${pgid}`) === '', 15_000);
+      try {
+        await waitFor(() => output(`pgrep -g ${pgid}`) === '', 15_000);
+      } catch (error) {
+        // Name the survivors (executable name only) so a CI failure says
+        // which process outlived the CLI.
+        throw new Error(
+          `${(error as Error).message}; left in the group:\n${output(`ps -A -o pid=,ppid=,pgid=,stat=,comm= | awk '$3 == ${pgid}'`)}\nCLI output:\n${proc.output().slice(-2000)}`,
+        );
+      }
       await waitFor(() => output(`lsof -ti :${port}`) === '', 15_000);
     } finally {
       proc.kill();
