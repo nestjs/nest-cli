@@ -25,7 +25,7 @@ import {
   defaultWebpackConfigFilename,
 } from '../lib/configuration/defaults.js';
 import { FileSystemReader } from '../lib/readers/index.js';
-import { CLI_ERRORS, ERROR_PREFIX, INFO_PREFIX } from '../lib/ui/index.js';
+import { ERROR_PREFIX, INFO_PREFIX } from '../lib/ui/index.js';
 import { loadBuilderConfig } from '../lib/utils/load-builder-config.js';
 import type { RspackCompilerExtras } from '../lib/compiler/rspack-compiler.js';
 import type { WebpackCompilerExtras } from '../lib/compiler/webpack-compiler.js';
@@ -347,6 +347,7 @@ export class BuildAction extends AbstractAction {
     if (this.tsLoader.isNativeApiRequired()) {
       return this.runNativeTsc(
         watchMode,
+        options,
         configuration,
         pathToTsconfig,
         appName,
@@ -396,6 +397,7 @@ export class BuildAction extends AbstractAction {
    */
   private async runNativeTsc(
     watchMode: boolean,
+    options: Record<string, any>,
     configuration: Required<Configuration>,
     pathToTsconfig: string,
     appName: string | undefined,
@@ -403,7 +405,23 @@ export class BuildAction extends AbstractAction {
     assetsManager: AssetsManager,
   ) {
     if (watchMode) {
-      throw new Error(CLI_ERRORS.WATCH_UNSUPPORTED_ON_NATIVE_TYPESCRIPT());
+      const { NativeWatchCompiler } =
+        await import('../lib/compiler/native/native-watch-compiler.js');
+      const watchCompiler = new NativeWatchCompiler(
+        this.pluginsLoader,
+        this.tsConfigProvider,
+        this.tsLoader,
+      );
+      await watchCompiler.run(
+        configuration,
+        pathToTsconfig,
+        appName,
+        // Left undefined when the flag is absent so the compiler can fall
+        // through to the tsconfig 'preserveWatchOutput' option.
+        { preserveWatchOutput: options.preserveWatchOutput },
+        onSuccess,
+      );
+      return;
     }
     const { NativeCompiler } =
       await import('../lib/compiler/native/native-compiler.js');
