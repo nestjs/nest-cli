@@ -17,14 +17,15 @@ if (typeof process.send === 'function' && !process.connected) {
   process.once('disconnect', () => process.exit(0));
 }
 
-const [tsConfigPath, appName, sourceRoot, plugins] = process.argv.slice(2);
+const [tsConfigPath, appName, sourceRoot, plugins, silent] =
+  process.argv.slice(2);
 
 class ForkedTypeChecker extends BaseCompiler {
   public async run(
     configuration: Required<Configuration>,
     tsConfigPath: string,
     appName: string | undefined,
-    extras: Pick<SwcCompilerExtras, 'typeCheck' | 'watch'>,
+    extras: Pick<SwcCompilerExtras, 'typeCheck' | 'watch' | 'silent'>,
   ) {
     const { readonlyVisitors } = this.loadPlugins(
       configuration,
@@ -40,19 +41,22 @@ class ForkedTypeChecker extends BaseCompiler {
     try {
       const onTypeCheckOrProgramInit = (program: ts.Program) => {
         if (readonlyVisitors.length > 0) {
-          console.log(FOUND_NO_ISSUES_GENERATING_METADATA);
+          if (!extras.silent) {
+            console.log(FOUND_NO_ISSUES_GENERATING_METADATA);
+          }
 
           this.pluginMetadataGenerator.generate({
             outputDir,
             visitors: readonlyVisitors,
             tsProgramRef: program,
           });
-        } else {
+        } else if (!extras.silent) {
           console.log(FOUND_NO_ISSUES_METADATA_GENERATION_SKIPPED);
         }
       };
       this.typeCheckerHost.run(tsConfigPath, {
         watch: extras.watch,
+        silent: extras.silent,
         onTypeCheck: onTypeCheckOrProgramInit,
         onProgramInit: onTypeCheckOrProgramInit,
       });
@@ -86,5 +90,5 @@ forkedTypeChecker.run(
   options as unknown as Required<Configuration>,
   tsConfigPath,
   applicationName,
-  { watch: true, typeCheck: true },
+  { watch: true, typeCheck: true, silent: silent === 'true' },
 );

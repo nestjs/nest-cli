@@ -65,7 +65,7 @@ export class SwcCompiler extends BaseCompiler {
       await this.runSwc(swcOptions, extras, swcrcFilePath);
 
       if (extras.emitDeclarations) {
-        this.emitDeclarations(tsConfigPath);
+        this.emitDeclarations(tsConfigPath, this.isSilent(extras));
       }
 
       if (onSuccess) {
@@ -82,7 +82,7 @@ export class SwcCompiler extends BaseCompiler {
       await this.runSwc(swcOptions, extras, swcrcFilePath);
 
       if (extras.emitDeclarations) {
-        this.emitDeclarations(tsConfigPath);
+        this.emitDeclarations(tsConfigPath, this.isSilent(extras));
       }
 
       if (onSuccess) {
@@ -93,10 +93,12 @@ export class SwcCompiler extends BaseCompiler {
     }
   }
 
-  private emitDeclarations(tsConfigPath: string) {
-    process.nextTick(() =>
-      console.log(SWC_LOG_PREFIX, cyan('Emitting declaration files...')),
-    );
+  private emitDeclarations(tsConfigPath: string, silent = false) {
+    if (!silent) {
+      process.nextTick(() =>
+        console.log(SWC_LOG_PREFIX, cyan('Emitting declaration files...')),
+      );
+    }
 
     const cwd = process.cwd();
     const tscPath = require.resolve('typescript/bin/tsc', {
@@ -141,6 +143,9 @@ export class SwcCompiler extends BaseCompiler {
       swcOptions,
       cliOptions: {
         ...options.cliOptions,
+        // Keeps "@swc/cli" from printing its own success and "Watching for
+        // file changes." messages; compilation failures are still reported.
+        quiet: options.cliOptions?.quiet || this.isSilent(extras),
         watch: extras.watch,
       },
     };
@@ -174,11 +179,7 @@ export class SwcCompiler extends BaseCompiler {
   }
 
   private shouldLogSwcStatus(extras: SwcCompilerExtras): boolean {
-    if (extras.silent) {
-      return false;
-    }
-    const npmLogLevel = process.env.npm_config_loglevel?.toLowerCase();
-    return npmLogLevel !== 'silent';
+    return !this.isSilent(extras);
   }
 
   private loadSwcCliBinary() {

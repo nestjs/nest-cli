@@ -403,9 +403,69 @@ describe('SWC Compiler', () => {
           'api',
           'apps/api/src',
           JSON.stringify(['@nestjs/swagger']),
+          'false',
         ],
         { cwd: process.cwd() },
       );
+    });
+
+    it('should tell the forked type checker to stay silent in silent mode', () => {
+      vi.mocked(getValueOrDefault).mockReturnValue(undefined);
+      const uncheckedCompiler = new SwcCompiler({
+        load: () => vi.fn(),
+        resolvePluginReferences: () => vi.fn(),
+      } as unknown as PluginsLoader);
+      vi.mocked(childProcess.fork).mockReturnValue({
+        pid: 1234,
+      } as unknown as childProcess.ChildProcess);
+
+      uncheckedCompiler['runTypeChecker']({} as any, 'tsconfig.json', '', {
+        watch: true,
+        silent: true,
+      });
+
+      expect(vi.mocked(childProcess.fork)).toHaveBeenCalledWith(
+        expect.stringContaining('forked-type-checker.js'),
+        expect.arrayContaining(['true']),
+        { cwd: process.cwd() },
+      );
+    });
+
+    it('should not log the type check result in silent mode', async () => {
+      const uncheckedCompiler = new SwcCompiler({
+        load: () => vi.fn(),
+        resolvePluginReferences: () => vi.fn(),
+      } as unknown as PluginsLoader);
+      uncheckedCompiler['loadPlugins'] = vi.fn(() => ({
+        readonlyVisitors: [],
+      })) as any;
+      uncheckedCompiler['getPathToSource'] = vi.fn(() => 'src');
+      const hostRun = vi.fn((_path: string, options: any) =>
+        options.onTypeCheck({}),
+      );
+      (uncheckedCompiler as any).typeCheckerHost = { run: hostRun };
+      const consoleLogSpy = vi
+        .spyOn(console, 'log')
+        .mockImplementation(() => {});
+
+      await uncheckedCompiler['runTypeChecker'](
+        {} as any,
+        'tsconfig.json',
+        '',
+        {
+          watch: false,
+          silent: true,
+        },
+      );
+      await new Promise((resolve) => process.nextTick(resolve));
+
+      expect(hostRun).toHaveBeenCalledWith(
+        'tsconfig.json',
+        expect.objectContaining({ silent: true }),
+      );
+      expect(consoleLogSpy).not.toHaveBeenCalled();
+
+      consoleLogSpy.mockRestore();
     });
   });
 
@@ -427,6 +487,7 @@ describe('SWC Compiler', () => {
 
       expect(compiler['emitDeclarations']).toHaveBeenCalledWith(
         'tsconfig.json',
+        false,
       );
     });
 
@@ -447,6 +508,7 @@ describe('SWC Compiler', () => {
 
       expect(compiler['emitDeclarations']).toHaveBeenCalledWith(
         'tsconfig.json',
+        false,
       );
     });
 
@@ -492,6 +554,49 @@ describe('SWC Compiler', () => {
         ],
         { cwd: process.cwd(), stdio: 'inherit' },
       );
+    });
+
+    it('should pass silent mode to emitDeclarations', async () => {
+      compiler['emitDeclarations'] = vi.fn();
+
+      await callRunCompiler({
+        configuration: '_configurationTest',
+        tsconfig: 'tsconfig.json',
+        appName: 'appNameTest',
+        extras: {
+          watch: false,
+          typeCheck: false,
+          emitDeclarations: true,
+          tsOptions: null,
+          silent: true,
+        },
+      });
+
+      expect(compiler['emitDeclarations']).toHaveBeenCalledWith(
+        'tsconfig.json',
+        true,
+      );
+    });
+
+    it('should not log "Emitting declaration files..." in silent mode', async () => {
+      const originalEmitDeclarations =
+        SwcCompiler.prototype['emitDeclarations'];
+      compiler['emitDeclarations'] = originalEmitDeclarations.bind(compiler);
+
+      (childProcess.spawnSync as ReturnType<typeof vi.fn>).mockReturnValue({
+        status: 0,
+      });
+      const consoleLogSpy = vi
+        .spyOn(console, 'log')
+        .mockImplementation(() => {});
+
+      compiler['emitDeclarations']('tsconfig.json', true);
+
+      await new Promise((resolve) => process.nextTick(resolve));
+
+      expect(consoleLogSpy).not.toHaveBeenCalled();
+
+      consoleLogSpy.mockRestore();
     });
 
     it('should log error when tsc exits with non-zero status', async () => {
@@ -636,6 +741,38 @@ describe('SWC Compiler', () => {
             watch: false,
             sync: true,
           }),
+        }),
+      );
+    });
+
+    it('should run @swc/cli in quiet mode in silent mode', async () => {
+      await compiler['runSwc'](
+        {
+          swcOptions: {},
+          cliOptions: { filenames: ['src'], quiet: false, watch: false },
+        } as any,
+        { watch: false, silent: true } as any,
+      );
+
+      expect(swcCliMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cliOptions: expect.objectContaining({ quiet: true }),
+        }),
+      );
+    });
+
+    it('should keep @swc/cli quiet option when not in silent mode', async () => {
+      await compiler['runSwc'](
+        {
+          swcOptions: {},
+          cliOptions: { filenames: ['src'], quiet: false, watch: false },
+        } as any,
+        { watch: false, silent: false } as any,
+      );
+
+      expect(swcCliMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cliOptions: expect.objectContaining({ quiet: false }),
         }),
       );
     });
