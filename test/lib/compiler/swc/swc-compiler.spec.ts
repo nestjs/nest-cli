@@ -471,7 +471,7 @@ describe('SWC Compiler', () => {
 
   describe('emitDeclarations', () => {
     it('should call emitDeclarations when extras.emitDeclarations is true and watch is false', async () => {
-      compiler['emitDeclarations'] = vi.fn();
+      compiler['emitDeclarations'] = vi.fn().mockReturnValue(true);
 
       await callRunCompiler({
         configuration: '_configurationTest',
@@ -492,7 +492,7 @@ describe('SWC Compiler', () => {
     });
 
     it('should call emitDeclarations when extras.emitDeclarations is true and watch is true', async () => {
-      compiler['emitDeclarations'] = vi.fn();
+      compiler['emitDeclarations'] = vi.fn().mockReturnValue(true);
 
       await callRunCompiler({
         configuration: '_configurationTest',
@@ -530,6 +530,20 @@ describe('SWC Compiler', () => {
       expect(compiler['emitDeclarations']).not.toHaveBeenCalled();
     });
 
+    it('should fail a one-shot build when declaration emission fails', async () => {
+      compiler['emitDeclarations'] = vi.fn().mockReturnValue(false);
+      const onSuccess = vi.fn();
+
+      await expect(
+        callRunCompiler({
+          tsconfig: 'tsconfig.json',
+          extras: { watch: false, typeCheck: false, emitDeclarations: true },
+          onSuccess,
+        }),
+      ).rejects.toThrow('Failed to emit declaration files');
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
+
     it('should spawn tsc without a shell and with --emitDeclarationOnly flag', async () => {
       const originalEmitDeclarations =
         SwcCompiler.prototype['emitDeclarations'];
@@ -557,7 +571,7 @@ describe('SWC Compiler', () => {
     });
 
     it('should pass silent mode to emitDeclarations', async () => {
-      compiler['emitDeclarations'] = vi.fn();
+      compiler['emitDeclarations'] = vi.fn().mockReturnValue(true);
 
       await callRunCompiler({
         configuration: '_configurationTest',
@@ -599,7 +613,29 @@ describe('SWC Compiler', () => {
       consoleLogSpy.mockRestore();
     });
 
-    it('should log error when tsc exits with non-zero status', async () => {
+    it('should complete a one-shot build when tsc reports diagnostics but emits declarations', async () => {
+      compiler['emitDeclarations'] =
+        SwcCompiler.prototype['emitDeclarations'].bind(compiler);
+      (childProcess.spawnSync as ReturnType<typeof vi.fn>).mockReturnValue({
+        status: 2,
+      });
+      const onSuccess = vi.fn();
+
+      await callRunCompiler({
+        tsconfig: 'tsconfig.json',
+        extras: {
+          watch: false,
+          typeCheck: false,
+          emitDeclarations: true,
+          silent: true,
+        },
+        onSuccess,
+      });
+
+      expect(onSuccess).toHaveBeenCalledOnce();
+    });
+
+    it('should log the declaration error and keep watching when tsc fails', async () => {
       const originalEmitDeclarations =
         SwcCompiler.prototype['emitDeclarations'];
       compiler['emitDeclarations'] = originalEmitDeclarations.bind(compiler);
@@ -611,16 +647,24 @@ describe('SWC Compiler', () => {
         .spyOn(console, 'error')
         .mockImplementation(() => {});
 
-      compiler['emitDeclarations']('tsconfig.json');
+      const onSuccess = vi.fn();
+      try {
+        await callRunCompiler({
+          tsconfig: 'tsconfig.json',
+          extras: { watch: true, typeCheck: false, emitDeclarations: true },
+          onSuccess,
+        });
 
-      // Flush process.nextTick to avoid "Cannot log after tests are done" warning
-      await new Promise((resolve) => process.nextTick(resolve));
+        // Flush process.nextTick to avoid "Cannot log after tests are done" warning
+        await new Promise((resolve) => process.nextTick(resolve));
 
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Failed to emit declaration files'),
-      );
-
-      consoleErrorSpy.mockRestore();
+        expect(consoleErrorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Failed to emit declaration files'),
+        );
+        expect(onSuccess).toHaveBeenCalledOnce();
+      } finally {
+        consoleErrorSpy.mockRestore();
+      }
     });
   });
 
