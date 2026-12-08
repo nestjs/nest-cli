@@ -308,7 +308,11 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
       const exited = new Promise<void>((resolve) =>
         proc.child.once('exit', () => resolve()),
       );
-      process.kill(pgid, 'SIGTERM');
+      // A terminal delivers the signal to the whole foreground group, which
+      // is what this simulates. Signalling the CLI pid alone is not covered:
+      // with the default shell: true on Linux the CLI forwards it to the
+      // wrapping /bin/sh, not to the app.
+      process.kill(-pgid, 'SIGTERM');
       await Promise.race([
         exited,
         new Promise((_, reject) =>
