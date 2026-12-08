@@ -17,9 +17,10 @@ import {
 
 /**
  * Runs the `tsc` builder against the native TypeScript compiler
- * (`typescript@rc`, 7.1+). The suite skips itself when the prerelease
- * cannot be installed (offline CI) or no longer exposes the program API,
- * rather than failing the whole e2e job on upstream churn.
+ * (`typescript@rc`, 7.1+). The suite skips itself only when the release
+ * candidate cannot be installed (offline CI). If it installs but no longer
+ * exposes the program API, the suite fails, so an upstream API change
+ * cannot pass CI as a silent skip.
  */
 describe('Build Command with TypeScript 7 (e2e)', () => {
   let tmpDir: string;
@@ -47,19 +48,18 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     delete tsconfig.compilerOptions.baseUrl;
     writeFileContent(tsconfigPath, JSON.stringify(tsconfig, null, 2));
 
-    // A missing entry point throws (ERR_PACKAGE_PATH_NOT_EXPORTED) instead
-    // of printing "false", so the probe itself is guarded too.
-    try {
-      supported = execSync(
-        `node -e "const m = require('typescript/sync'); process.stdout.write(String('createProgram' in m.API.prototype))"`,
-        { cwd: appPath, encoding: 'utf-8', stdio: 'pipe' },
-      ).includes('true');
-    } catch (error) {
-      console.warn(
-        `TypeScript 7 e2e skipped: typescript/sync probe failed: ${error}`,
+    // Throws (ERR_PACKAGE_PATH_NOT_EXPORTED) when the entry point is gone,
+    // which fails the suite on purpose.
+    const hasProgramApi = execSync(
+      `node -e "const m = require('typescript/sync'); process.stdout.write(String('createProgram' in m.API.prototype))"`,
+      { cwd: appPath, encoding: 'utf-8', stdio: 'pipe' },
+    ).includes('true');
+    if (!hasProgramApi) {
+      throw new Error(
+        'typescript@rc installed, but typescript/sync no longer exposes API.prototype.createProgram',
       );
-      supported = false;
     }
+    supported = true;
   });
 
   afterAll(() => {
