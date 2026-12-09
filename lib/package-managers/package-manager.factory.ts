@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { dirname } from 'path';
 import { AbstractPackageManager } from './abstract.package-manager.js';
 import { NpmPackageManager } from './npm.package-manager.js';
 import { PackageManager } from './package-manager.js';
@@ -26,23 +27,29 @@ export class PackageManagerFactory {
     const DEFAULT_PACKAGE_MANAGER = PackageManager.NPM;
 
     try {
-      const files = await fs.promises.readdir(process.cwd());
+      let directory = process.cwd();
+      while (true) {
+        const files = await fs.promises.readdir(directory);
+        if (files.includes('yarn.lock')) {
+          return this.create(PackageManager.YARN);
+        }
+        if (files.includes('pnpm-lock.yaml')) {
+          return this.create(PackageManager.PNPM);
+        }
+        if (files.includes('bun.lock') || files.includes('bun.lockb')) {
+          return this.create(PackageManager.BUN);
+        }
 
-      const hasYarnLockFile = files.includes('yarn.lock');
-      if (hasYarnLockFile) {
-        return this.create(PackageManager.YARN);
-      }
-
-      const hasPnpmLockFile = files.includes('pnpm-lock.yaml');
-      if (hasPnpmLockFile) {
-        return this.create(PackageManager.PNPM);
-      }
-
-      const hasBunLockFile = ['bun.lock', 'bun.lockb'].some((lockFile) =>
-        files.includes(lockFile),
-      );
-      if (hasBunLockFile) {
-        return this.create(PackageManager.BUN);
+        const parent = dirname(directory);
+        if (
+          parent === directory ||
+          files.includes('package-lock.json') ||
+          files.includes('npm-shrinkwrap.json') ||
+          files.includes('.git')
+        ) {
+          break;
+        }
+        directory = parent;
       }
 
       return this.create(DEFAULT_PACKAGE_MANAGER);

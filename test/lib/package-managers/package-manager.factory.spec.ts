@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterAll, Mock } from 'vitest';
 import * as fs from 'fs';
+import { dirname } from 'path';
 import {
   BunPackageManager,
   NpmPackageManager,
@@ -75,6 +76,33 @@ describe('PackageManagerFactory', () => {
         NpmPackageManager,
       );
     });
+
+    it('should find the shared pnpm lockfile above a workspace package', async () => {
+      const workspace = dirname(dirname(process.cwd()));
+      (fs.promises.readdir as Mock).mockImplementation(async (path) =>
+        path === workspace ? ['pnpm-workspace.yaml', 'pnpm-lock.yaml'] : [],
+      );
+
+      await expect(PackageManagerFactory.find()).resolves.toBeInstanceOf(
+        PnpmPackageManager,
+      );
+    });
+
+    it.each(['package-lock.json', 'npm-shrinkwrap.json', '.git'])(
+      'should stop at %s before using a parent package manager',
+      async (marker) => {
+        const readDirectory = fs.promises.readdir as Mock;
+        readDirectory.mockClear();
+        readDirectory.mockImplementation(async (path) =>
+          path === process.cwd() ? [marker] : ['pnpm-lock.yaml'],
+        );
+
+        await expect(PackageManagerFactory.find()).resolves.toBeInstanceOf(
+          NpmPackageManager,
+        );
+        expect(readDirectory).toHaveBeenCalledTimes(1);
+      },
+    );
 
     describe('when there are all supported lock files', () => {
       it('should prioritize "yarn.lock" file over all the others lock files', async () => {
