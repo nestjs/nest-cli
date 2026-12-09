@@ -122,6 +122,16 @@ describe('TypeCheckerHost', () => {
       );
     });
 
+    it('should silence the spinner in silent mode', () => {
+      setupMocks([]);
+
+      typeCheckerHost.run('tsconfig.json', { watch: false, silent: true });
+
+      expect(ora).toHaveBeenCalledWith(
+        expect.objectContaining({ isSilent: true }),
+      );
+    });
+
     it('should call onTypeCheck when there are no type errors', () => {
       const { mockProgram } = setupMocks([]);
 

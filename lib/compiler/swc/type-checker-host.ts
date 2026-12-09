@@ -11,6 +11,7 @@ import {
 
 export interface TypeCheckerHostRunOptions {
   watch?: boolean;
+  silent?: boolean;
   onTypeCheck?: (program: ts.Program) => void;
   onProgramInit?: (program: ts.Program) => boolean | void;
 }
@@ -37,10 +38,13 @@ export class TypeCheckerHost {
     const spinner = ora({
       text: INITIALIZING_TYPE_CHECKER,
       discardStdin: false,
+      isSilent: options.silent,
     });
 
     if (options.watch) {
-      console.log();
+      if (!options.silent) {
+        console.log();
+      }
 
       spinner.start();
       try {

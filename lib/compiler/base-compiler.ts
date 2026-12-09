@@ -70,12 +70,25 @@ export abstract class BaseCompiler<T = Record<string, any>> {
     return pathToSource;
   }
 
+  /**
+   * Whether informational compiler logs should be suppressed, either through
+   * the "--silent" flag or npm's own silent log level ("npm run start -s").
+   */
+  protected isSilent(extras: { silent?: boolean }): boolean {
+    if (extras.silent) {
+      return true;
+    }
+    const npmLogLevel = process.env.npm_config_loglevel?.toLowerCase();
+    return npmLogLevel === 'silent';
+  }
+
   protected runTypeChecker(
     configuration: Required<Configuration>,
     tsConfigPath: string,
     appName: string | undefined,
-    extras: { watch?: boolean; typeCheck?: boolean },
+    extras: { watch?: boolean; typeCheck?: boolean; silent?: boolean },
   ) {
+    const silent = this.isSilent(extras);
     if (extras.watch) {
       const args = [
         tsConfigPath,
@@ -99,6 +112,7 @@ export abstract class BaseCompiler<T = Record<string, any>> {
             appName,
           ) ?? [],
         ),
+        String(silent),
       ];
 
       const childProcessRef = fork(
@@ -129,6 +143,7 @@ export abstract class BaseCompiler<T = Record<string, any>> {
         try {
           this.typeCheckerHost.run(tsConfigPath, {
             watch: extras.watch,
+            silent,
             onProgramInit:
               readonlyVisitors.length > 0
                 ? (program) =>
@@ -142,6 +157,9 @@ export abstract class BaseCompiler<T = Record<string, any>> {
               if (!fulfilled) {
                 fulfilled = true;
                 resolve();
+              }
+              if (silent) {
+                return;
               }
               if (readonlyVisitors.length > 0) {
                 process.nextTick(() =>
