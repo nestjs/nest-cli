@@ -23,6 +23,8 @@ import { watchDirectoryRecursively } from '../watchers/recursive-directory-watch
 import { SWC_LOG_PREFIX } from './constants.js';
 
 const require = createRequire(import.meta.url);
+const DECLARATION_ERROR =
+  'Failed to emit declaration files. Please ensure "declaration" is enabled in your tsconfig.';
 
 export type SwcCompilerExtras = {
   watch: boolean;
@@ -64,8 +66,11 @@ export class SwcCompiler extends BaseCompiler {
       }
       await this.runSwc(swcOptions, extras, swcrcFilePath);
 
-      if (extras.emitDeclarations) {
-        this.emitDeclarations(tsConfigPath, this.isSilent(extras));
+      if (
+        extras.emitDeclarations &&
+        !this.emitDeclarations(tsConfigPath, this.isSilent(extras))
+      ) {
+        console.error(`${ERROR_PREFIX} ${DECLARATION_ERROR}`);
       }
 
       if (onSuccess) {
@@ -81,8 +86,11 @@ export class SwcCompiler extends BaseCompiler {
       }
       await this.runSwc(swcOptions, extras, swcrcFilePath);
 
-      if (extras.emitDeclarations) {
-        this.emitDeclarations(tsConfigPath, this.isSilent(extras));
+      if (
+        extras.emitDeclarations &&
+        !this.emitDeclarations(tsConfigPath, this.isSilent(extras))
+      ) {
+        throw new Error(DECLARATION_ERROR);
       }
 
       if (onSuccess) {
@@ -110,12 +118,8 @@ export class SwcCompiler extends BaseCompiler {
       { cwd, stdio: 'inherit' },
     );
 
-    if (result.status !== 0) {
-      console.error(
-        ERROR_PREFIX +
-          ' Failed to emit declaration files. Please ensure "declaration" is enabled in your tsconfig.',
-      );
-    }
+    // tsc exits with status 2 when it reports diagnostics and still emits files.
+    return result.status === 0 || result.status === 2;
   }
 
   private async runSwc(
