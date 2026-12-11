@@ -133,7 +133,7 @@ export const rspackDefaultsFactory = (
       }),
       rules: [
         {
-          test: /\.tsx?$/,
+          test: /\.(?:tsx?|mts)$/,
           use: [
             {
               loader: 'builtin:swc-loader',
