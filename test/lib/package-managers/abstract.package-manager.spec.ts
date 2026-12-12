@@ -77,7 +77,7 @@ describe('AbstractPackageManager', () => {
       const { runner, runMock } = createRunner();
       const packageManager = new TestPackageManager(runner);
 
-      await packageManager.install('my-app', 'npm');
+      await expect(packageManager.install('my-app', 'npm')).resolves.toBe(true);
 
       expect(runMock).toHaveBeenCalledWith(
         'install --silent',
@@ -112,7 +112,9 @@ describe('AbstractPackageManager', () => {
       } as unknown as AbstractRunner;
       const packageManager = new TestPackageManager(runner);
 
-      await packageManager.install('my-app', 'npm');
+      await expect(packageManager.install('my-app', 'npm')).resolves.toBe(
+        false,
+      );
 
       expect(spinnerMock.fail).toHaveBeenCalled();
       expect(spinnerMock.succeed).not.toHaveBeenCalled();

@@ -28,6 +28,7 @@ vi.mock('../../lib/utils/is-interactive.js', () => ({
 }));
 
 const mockExecute = vi.fn().mockResolvedValue(undefined);
+const mockInstall = vi.fn().mockResolvedValue(true);
 vi.mock('../../lib/schematics/index.js', async () => {
   const original = await vi.importActual('../../lib/schematics/index.js');
   return {
@@ -43,7 +44,7 @@ vi.mock('../../lib/schematics/index.js', async () => {
 vi.mock('../../lib/package-managers/index.js', () => ({
   PackageManagerFactory: {
     create: () => ({
-      install: vi.fn().mockResolvedValue(undefined),
+      install: mockInstall,
     }),
   },
   PackageManager: {
@@ -526,6 +527,25 @@ describe('NewAction', () => {
 
       expect(confirm).not.toHaveBeenCalled();
       expect(spawn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('package installation', () => {
+    it('exits with 0 once the packages are installed', async () => {
+      await action.handle(baseContext({ observe: false, skipInstall: false }));
+
+      expect(mockInstall).toHaveBeenCalledWith('test-project', 'npm');
+      expect(process.exit).toHaveBeenCalledTimes(1);
+      expect(process.exit).toHaveBeenCalledWith(0);
+    });
+
+    it('exits with 1 when the packages fail to install', async () => {
+      mockInstall.mockResolvedValueOnce(false);
+
+      await action.handle(baseContext({ observe: false, skipInstall: false }));
+
+      expect(process.exit).toHaveBeenCalledTimes(1);
+      expect(process.exit).toHaveBeenCalledWith(1);
     });
   });
 

@@ -10,7 +10,11 @@ import { ProjectDependency } from './project.dependency.js';
 export abstract class AbstractPackageManager {
   constructor(protected runner: AbstractRunner) {}
 
-  public async install(directory: string, packageManager: string) {
+  /** Installs the packages of the project in `directory`, and says whether that worked. */
+  public async install(
+    directory: string,
+    packageManager: string,
+  ): Promise<boolean> {
     const spinner = ora({
       spinner: {
         interval: 120,
@@ -35,6 +39,7 @@ export abstract class AbstractPackageManager {
       console.info(gray(MESSAGES.CHANGE_DIR_COMMAND(directory)));
       console.info(gray(MESSAGES.START_COMMAND(packageManager)));
       console.info();
+      return true;
     } catch {
       spinner.fail();
       const commandArgs = this.cli.install;
@@ -42,6 +47,7 @@ export abstract class AbstractPackageManager {
       console.error(
         red(MESSAGES.PACKAGE_MANAGER_INSTALLATION_FAILED(bold(commandToRun))),
       );
+      return false;
     }
   }
 
