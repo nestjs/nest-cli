@@ -56,8 +56,9 @@ export class NewAction extends AbstractAction {
       return exit();
     }
 
+    let installed = true;
     if (!context.skipInstall) {
-      await installPackages(context, projectDirectory);
+      installed = await installPackages(context, projectDirectory);
     }
     if (!context.dryRun) {
       const skills = context.skills ?? [];
@@ -84,7 +85,9 @@ export class NewAction extends AbstractAction {
       }
       printCollective();
     }
-    process.exit(0);
+    // A failed install leaves a project that doesn't run, so scripts and
+    // agents running `nest new` must not take it as ready.
+    process.exit(installed ? 0 : 1);
   }
 }
 
@@ -206,10 +209,11 @@ const mapContextToSchematicOptions = (
   return options;
 };
 
+/** Installs the new project's packages, and says whether that worked. */
 const installPackages = async (
   context: NewCommandContext,
   installDirectory: string,
-) => {
+): Promise<boolean> => {
   const inputPackageManager = context.packageManager as string;
 
   let packageManager: AbstractPackageManager;
@@ -217,15 +221,16 @@ const installPackages = async (
     console.info();
     console.info(ansis.green(MESSAGES.DRY_RUN_MODE));
     console.info();
-    return;
+    return true;
   }
   try {
     packageManager = PackageManagerFactory.create(inputPackageManager);
-    await packageManager.install(installDirectory, inputPackageManager);
+    return await packageManager.install(installDirectory, inputPackageManager);
   } catch (error) {
     if (error instanceof Error) {
       console.error(ansis.red(error.message));
     }
+    return false;
   }
 };
 
