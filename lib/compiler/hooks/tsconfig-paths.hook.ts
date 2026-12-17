@@ -17,6 +17,7 @@ export function tsconfigPathsBeforeHookFactory(
     resolveBaseUrl(compilerOptions),
     paths,
     ['main'],
+    Boolean(compilerOptions.baseUrl),
   );
   const esm = requiresExplicitImportExtensions(compilerOptions, tsBinary);
   const extensions = sourceToOutputExtension(compilerOptions, tsBinary);
@@ -211,7 +212,7 @@ function matchPath(matcher: tsPaths.MatchPath, text: string, esm: boolean) {
   if (result || !esm) {
     return result;
   }
-  const withoutOutputExtension = text.replace(/\.(m|c)?js$/, '');
+  const withoutOutputExtension = text.replace(/\.(?:[mc]?js|jsx)$/, '');
   return withoutOutputExtension === text
     ? undefined
     : matcher(withoutOutputExtension, undefined, undefined, MATCHER_EXTENSIONS);

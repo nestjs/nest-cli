@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
 import * as path from 'path';
 import { dirname } from 'path';
 import * as ts from 'typescript';
@@ -275,6 +277,36 @@ describe('tsconfig paths hooks', () => {
       expect(mainJs).toContain('require("./qux")');
       expect(mainJs).not.toContain('~/');
     });
+
+    it('should not rewrite bare non-aliased specifiers when baseUrl is unset', () => {
+      const tempDir = mkdtempSync(path.join(tmpdir(), 'nest-paths-baseurl-'));
+      try {
+        mkdirSync(path.join(tempDir, 'src'), { recursive: true });
+        writeFileSync(
+          path.join(tempDir, 'src/foo.ts'),
+          'export const foo = 1;\n',
+        );
+        writeFileSync(
+          path.join(tempDir, 'src/main.ts'),
+          [
+            "import { foo as bare } from 'src/foo';",
+            "import { foo as aliased } from '~/foo';",
+            'export const values = [bare, aliased];',
+          ].join('\n'),
+        );
+
+        const output = createSpec(tempDir, ['src/main.ts', 'src/foo.ts'], {
+          baseUrl: undefined,
+          pathsBasePath: tempDir,
+          paths: { '~/*': ['./src/*'] },
+        });
+        const mainJs = output.get(path.join('dist', 'main.js'))!;
+        expect(mainJs).toContain('require("src/foo")');
+        expect(mainJs).toContain('require("./foo")');
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
   }, 15000);
 
   describe('ESM output (module: ESNext)', () => {
@@ -493,6 +525,37 @@ describe('tsconfig paths hooks', () => {
       );
 
       expect(compiled.get('dist/uses-tsx.js')).toContain('from "./lib/cmp.js"');
+    });
+
+    it('should rewrite a .jsx alias to a .tsx source under jsx: Preserve', () => {
+      const tempDir = mkdtempSync(path.join(tmpdir(), 'nest-paths-jsx-'));
+      try {
+        mkdirSync(path.join(tempDir, 'src/lib'), { recursive: true });
+        writeFileSync(
+          path.join(tempDir, 'package.json'),
+          JSON.stringify({ type: 'module' }),
+        );
+        writeFileSync(
+          path.join(tempDir, 'src/lib/cmp.tsx'),
+          'export const Cmp = () => null;\n',
+        );
+        writeFileSync(
+          path.join(tempDir, 'src/main.ts'),
+          "import { Cmp } from '~lib/cmp.jsx';\nexport const App = Cmp;\n",
+        );
+
+        const output = createSpec(tempDir, ['src/main.ts', 'src/lib/cmp.tsx'], {
+          ...esmOptions,
+          jsx: JsxEmit.Preserve,
+          paths: { '~lib/*': ['./src/lib/*'] },
+        });
+
+        expect(output.get(path.join('dist', 'main.js'))).toContain(
+          'from "./lib/cmp.jsx"',
+        );
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
     });
 
     it('should map .cts and .js sources to their emitted extensions', () => {
