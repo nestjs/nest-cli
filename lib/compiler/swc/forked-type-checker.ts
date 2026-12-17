@@ -39,26 +39,34 @@ class ForkedTypeChecker extends BaseCompiler {
     );
 
     try {
-      const onTypeCheckOrProgramInit = (program: ts.Program) => {
-        if (readonlyVisitors.length > 0) {
-          if (!extras.silent) {
-            console.log(FOUND_NO_ISSUES_GENERATING_METADATA);
-          }
-
-          this.pluginMetadataGenerator.generate({
-            outputDir,
-            visitors: readonlyVisitors,
-            tsProgramRef: program,
-          });
-        } else if (!extras.silent) {
-          console.log(FOUND_NO_ISSUES_METADATA_GENERATION_SKIPPED);
-        }
-      };
       this.typeCheckerHost.run(tsConfigPath, {
         watch: extras.watch,
         silent: extras.silent,
-        onTypeCheck: onTypeCheckOrProgramInit,
-        onProgramInit: onTypeCheckOrProgramInit,
+        onProgramInit:
+          readonlyVisitors.length > 0
+            ? (program: ts.Program) => {
+                this.pluginMetadataGenerator.generate({
+                  outputDir,
+                  visitors: readonlyVisitors,
+                  tsProgramRef: program,
+                });
+              }
+            : undefined,
+        onTypeCheck: (program: ts.Program) => {
+          if (readonlyVisitors.length > 0) {
+            if (!extras.silent) {
+              console.log(FOUND_NO_ISSUES_GENERATING_METADATA);
+            }
+
+            this.pluginMetadataGenerator.generate({
+              outputDir,
+              visitors: readonlyVisitors,
+              tsProgramRef: program,
+            });
+          } else if (!extras.silent) {
+            console.log(FOUND_NO_ISSUES_METADATA_GENERATION_SKIPPED);
+          }
+        },
       });
     } catch (err) {
       console.error(ERROR_PREFIX, (err as Error).message);

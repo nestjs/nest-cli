@@ -76,6 +76,7 @@ export class TypeCheckerHost {
 
     let builderProgram: ts.WatchOfConfigFile<ts.BuilderProgram> | undefined =
       undefined;
+    let initialCompileNoErrors = false;
 
     const reportWatchStatusCallback = (diagnostic: ts.Diagnostic) => {
       if (diagnostic.messageText !== TSC_NO_ERRORS_MESSAGE) {
@@ -88,6 +89,7 @@ export class TypeCheckerHost {
         return;
       }
       if (!builderProgram) {
+        initialCompileNoErrors = true;
         return;
       }
       const tsProgram = builderProgram.getProgram().getProgram();
@@ -102,7 +104,12 @@ export class TypeCheckerHost {
     );
     builderProgram = tsBinary.createWatchProgram(host);
     process.nextTick(() => {
-      options.onProgramInit?.(builderProgram!.getProgram().getProgram());
+      const tsProgram = builderProgram!.getProgram().getProgram();
+      if (initialCompileNoErrors && options.onTypeCheck) {
+        options.onTypeCheck(tsProgram);
+      } else {
+        options.onProgramInit?.(tsProgram);
+      }
     });
   }
 

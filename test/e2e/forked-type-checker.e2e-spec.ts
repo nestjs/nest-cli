@@ -88,4 +88,82 @@ describe('Forked Type-Checker E2E', () => {
     child.disconnect();
     await expect(exitPromise).resolves.toEqual({ code: 0, signal: null });
   });
+
+  it('does not report zero issues on initial startup when compilation has type errors', async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'nest-forked-tc-err-'));
+    mkdirSync(join(tempDir, 'src'));
+    const tsconfigPath = join(tempDir, 'tsconfig.json');
+    writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2021',
+          module: 'commonjs',
+          noEmit: true,
+          skipLibCheck: true,
+          types: [],
+        },
+        include: ['src/**/*'],
+      }),
+    );
+    writeFileSync(
+      join(tempDir, 'src/main.ts'),
+      "export const broken: number = 'oops';\n",
+    );
+
+    child = fork(
+      resolve('lib/compiler/swc/forked-type-checker.js'),
+      [tsconfigPath, 'undefined', 'src', '[]'],
+      { cwd: tempDir, silent: true },
+    );
+
+    let output = '';
+    await new Promise<void>((resolveReady, rejectReady) => {
+      const timer = setTimeout(() => {
+        rejectReady(
+          new Error(`Timed out waiting for error output. Output: ${output}`),
+        );
+      }, 15_000);
+
+      const onData = (chunk: Buffer) => {
+        output += chunk.toString();
+        if (output.includes('Found 1 error')) {
+          clearTimeout(timer);
+          setTimeout(() => {
+            child?.stdout?.off('data', onData);
+            child?.stderr?.off('data', onData);
+            resolveReady();
+          }, 250);
+        }
+      };
+
+      child?.stdout?.on('data', onData);
+      child?.stderr?.on('data', onData);
+      child?.once('error', (err) => {
+        clearTimeout(timer);
+        rejectReady(err);
+      });
+    });
+
+    expect(output).toContain('Found 1 error');
+    expect(output).not.toContain(FOUND_NO_ISSUES_METADATA_GENERATION_SKIPPED);
+    expect(output).not.toContain('Found 0 issues');
+
+    const exitPromise = new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+    }>((resolveExit, rejectExit) => {
+      const timer = setTimeout(() => {
+        rejectExit(new Error('Timed out waiting for child process to exit'));
+      }, 5_000);
+
+      child?.once('exit', (code, signal) => {
+        clearTimeout(timer);
+        resolveExit({ code, signal });
+      });
+    });
+
+    child.disconnect();
+    await expect(exitPromise).resolves.toEqual({ code: 0, signal: null });
+  });
 });
