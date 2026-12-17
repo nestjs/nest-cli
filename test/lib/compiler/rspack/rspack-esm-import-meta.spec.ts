@@ -2,13 +2,15 @@ import { execFileSync } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { rspack } from '@rspack/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { rspackDefaultsFactory } from '../../../../lib/compiler/defaults/rspack-defaults.js';
@@ -21,7 +23,10 @@ afterEach(() => {
   }
 });
 
-async function buildEsmEntry(source: string): Promise<string> {
+async function buildEsmEntry(
+  source: string,
+  files: Record<string, string> = {},
+): Promise<string> {
   const dir = realpathSync.native(
     mkdtempSync(join(tmpdir(), 'nest-rspack-esm-')),
   );
@@ -29,6 +34,10 @@ async function buildEsmEntry(source: string): Promise<string> {
   const sourceRoot = join(dir, 'src');
   mkdirSync(sourceRoot);
   writeFileSync(join(sourceRoot, 'main.ts'), source);
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), content);
+  }
   writeFileSync(join(dir, 'package.json'), '{ "type": "module" }');
   const tsconfigPath = join(dir, 'tsconfig.json');
   writeFileSync(tsconfigPath, '{}');
@@ -77,5 +86,40 @@ describe('rspackDefaultsFactory (ESM import.meta)', () => {
         execFileSync(process.execPath, [output], { encoding: 'utf8' }),
       ),
     ).toEqual([pathToFileURL(output).href, output, 'node:fs']);
+  });
+
+  it('copies the file of a URL, but not a .env, a folder or a missing file', async () => {
+    const output = await buildEsmEntry(
+      `console.log(JSON.stringify([
+        new URL('./logo.svg', import.meta.url),
+        new URL('../.env', import.meta.url),
+        new URL('../drizzle', import.meta.url),
+        new URL('../missing.json', import.meta.url),
+      ]));`,
+      {
+        'src/logo.svg': '<svg />',
+        '.env': 'SECRET=1',
+        'drizzle/0000.sql': 'SELECT 1',
+      },
+    );
+    const dist = dirname(output);
+
+    const [logo, ...others] = JSON.parse(
+      execFileSync(process.execPath, [output], { encoding: 'utf8' }),
+    );
+    expect(dirname(fileURLToPath(logo))).toBe(dist);
+    expect(readFileSync(new URL(logo), 'utf8')).toBe('<svg />');
+    expect(others).toEqual(
+      ['.env', 'drizzle', 'missing.json'].map(
+        (path) => pathToFileURL(join(dist, '..', path)).href,
+      ),
+    );
+    expect(readdirSync(dist)).toHaveLength(2);
+  });
+
+  it('still fails on an import that does not exist', async () => {
+    await expect(buildEsmEntry(`import './missing.js';`)).rejects.toThrow(
+      "Can't resolve './missing.js'",
+    );
   });
 });

@@ -1,5 +1,5 @@
 import { builtinModules, createRequire } from 'module';
-import { join } from 'path';
+import { basename, join } from 'path';
 import * as ts from 'typescript';
 import type nodeExternals from 'webpack-node-externals';
 import type { CompilerOptions } from '../../configuration/index.js';
@@ -43,6 +43,29 @@ function loadRspackDeps() {
       { cause: e },
     );
   }
+}
+
+/**
+ * Rspack copies the file of a `new URL('./logo.png', import.meta.url)` into the
+ * output. A folder (`../drizzle`) or a file that the build machine does not have
+ * fails the build instead, and a copied `.env` takes its secrets along and
+ * hides the one next to the running app. Node.js resolves those at runtime.
+ */
+async function keepRuntimeUrl({
+  context,
+  request,
+  dependencyType,
+  getResolve,
+}: Record<string, any>): Promise<string | undefined> {
+  if (dependencyType !== 'url' || !request?.startsWith('.')) {
+    return undefined;
+  }
+  const file: string | undefined = await getResolve()(context, request).catch(
+    () => undefined,
+  );
+  return file && !basename(file).startsWith('.env')
+    ? undefined
+    : `var new URL(${JSON.stringify(request)}, import.meta.url).href`;
 }
 
 export const rspackDefaultsFactory = (
@@ -106,7 +129,10 @@ export const rspackDefaultsFactory = (
     }),
     ignoreWarnings: [/^(?!CriticalDependenciesWarning$)/],
     externals: bundleDependencies
-      ? [createBundleExternals(isEsm, externalPackages)]
+      ? [
+          createBundleExternals(isEsm, externalPackages),
+          ...(isEsm ? [keepRuntimeUrl] : []),
+        ]
       : [
           externals(isEsm ? { importType: 'module' } : {}) as any,
           ...(isEsm
@@ -121,6 +147,7 @@ export const rspackDefaultsFactory = (
                   }
                   callback();
                 },
+                keepRuntimeUrl,
               ]
             : []),
         ],
