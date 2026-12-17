@@ -88,29 +88,29 @@ describe('rspackDefaultsFactory (ESM import.meta)', () => {
     ).toEqual([pathToFileURL(output).href, output, 'node:fs']);
   });
 
-  it('copies the file of a URL, but not a .env, a folder or a missing file', async () => {
+  it('copies the file of a URL, but not a folder or a missing file', async () => {
     const output = await buildEsmEntry(
       `console.log(JSON.stringify([
         new URL('./logo.svg', import.meta.url),
-        new URL('../.env', import.meta.url),
+        new URL('.', import.meta.url),
         new URL('../drizzle', import.meta.url),
         new URL('../missing.json', import.meta.url),
       ]));`,
       {
         'src/logo.svg': '<svg />',
-        '.env': 'SECRET=1',
         'drizzle/0000.sql': 'SELECT 1',
       },
     );
     const dist = dirname(output);
 
-    const [logo, ...others] = JSON.parse(
+    const [logo, folder, ...others] = JSON.parse(
       execFileSync(process.execPath, [output], { encoding: 'utf8' }),
     );
     expect(dirname(fileURLToPath(logo))).toBe(dist);
     expect(readFileSync(new URL(logo), 'utf8')).toBe('<svg />');
+    expect(folder).toBe(pathToFileURL(join(dist, '/')).href);
     expect(others).toEqual(
-      ['.env', 'drizzle', 'missing.json'].map(
+      ['drizzle', 'missing.json'].map(
         (path) => pathToFileURL(join(dist, '..', path)).href,
       ),
     );

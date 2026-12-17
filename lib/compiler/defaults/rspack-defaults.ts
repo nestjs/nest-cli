@@ -1,5 +1,5 @@
 import { builtinModules, createRequire } from 'module';
-import { basename, join } from 'path';
+import { join } from 'path';
 import * as ts from 'typescript';
 import type nodeExternals from 'webpack-node-externals';
 import type { CompilerOptions } from '../../configuration/index.js';
@@ -47,9 +47,9 @@ function loadRspackDeps() {
 
 /**
  * Rspack copies the file of a `new URL('./logo.png', import.meta.url)` into the
- * output. A folder (`../drizzle`) or a file that the build machine does not have
- * fails the build instead, and a copied `.env` takes its secrets along and
- * hides the one next to the running app. Node.js resolves those at runtime.
+ * output. A folder (`new URL('.', import.meta.url)`, `../drizzle`) or a file that
+ * the build machine does not have fails the build instead, so those stay URLs
+ * that Node.js resolves at runtime.
  */
 async function keepRuntimeUrl({
   context,
@@ -63,7 +63,7 @@ async function keepRuntimeUrl({
   const file: string | undefined = await getResolve()(context, request).catch(
     () => undefined,
   );
-  return file && !basename(file).startsWith('.env')
+  return file
     ? undefined
     : `var new URL(${JSON.stringify(request)}, import.meta.url).href`;
 }
