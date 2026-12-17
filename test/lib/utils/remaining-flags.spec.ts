@@ -154,6 +154,7 @@ describe('getRemainingFlags', () => {
         .command('start [app]')
         .allowUnknownOption()
         .allowExcessArguments()
+        .option('-w, --watch')
         .option('-c, --config [path]')
         .option('-p, --path [path]')
         .option('-d, --debug [hostport]')
@@ -219,6 +220,28 @@ describe('getRemainingFlags', () => {
           '--custom-flag',
         ]),
       ).toEqual(['--custom-flag']);
+    });
+
+    it('should exclude consumed positional arguments placed after a -- flag', () => {
+      expect(parse(['add', '--skip-install', '@nestjs/swagger'])).toEqual([]);
+      expect(parse(['add', '--project', 'api', '@nestjs/swagger'])).toEqual([]);
+      expect(parse(['add', '--project=api', '@nestjs/swagger'])).toEqual([]);
+      expect(parse(['start', '--watch', 'my-app'])).toEqual([]);
+    });
+
+    it('should not drop an unconsumed flag value matching an earlier positional argument', () => {
+      expect(
+        parse(['add', '@nestjs/swagger', '--custom', '@nestjs/swagger']),
+      ).toEqual(['--custom', '@nestjs/swagger']);
+      expect(
+        parse([
+          'add',
+          '--skip-install',
+          '@nestjs/swagger',
+          '--custom',
+          '@nestjs/swagger',
+        ]),
+      ).toEqual(['--custom', '@nestjs/swagger']);
     });
   });
 });
