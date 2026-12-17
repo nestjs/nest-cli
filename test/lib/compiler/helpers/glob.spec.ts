@@ -167,6 +167,20 @@ describe('globSync', () => {
     it('returns an empty array for an empty directory', () => {
       expect(globSync(`${root}/src/emptydir/*`, { dot: true })).toEqual([]);
     });
+
+    it('returns an empty array when a trailing globstar base directory does not exist', () => {
+      expect(globSync(`${root}/src/nonexistent/**`, { dot: true })).toEqual([]);
+      expect(
+        globEntriesSync(`${root}/src/nonexistent/**`, { dot: true }),
+      ).toEqual([]);
+    });
+
+    it('returns an empty array when a trailing globstar base path is a file', () => {
+      expect(globSync(`${root}/src/top.hbs/**`, { dot: true })).toEqual([]);
+      expect(globEntriesSync(`${root}/src/top.hbs/**`, { dot: true })).toEqual(
+        [],
+      );
+    });
   });
 
   describe('globEntriesSync', () => {
