@@ -414,8 +414,8 @@ describe('rspackDefaultsFactory', () => {
         true,
       );
 
-      // Should have nodeExternals + builtins handler
-      expect(config.externals).toHaveLength(2);
+      // Should have nodeExternals + builtins handler + runtime URLs
+      expect(config.externals).toHaveLength(3);
 
       // Test the builtins handler function
       const builtinsHandler = config.externals[1];

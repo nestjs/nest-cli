@@ -45,6 +45,29 @@ function loadRspackDeps() {
   }
 }
 
+/**
+ * Rspack copies the file of a `new URL('./logo.png', import.meta.url)` into the
+ * output. A folder (`new URL('.', import.meta.url)`, `../drizzle`) or a file that
+ * the build machine does not have fails the build instead, so those stay URLs
+ * that Node.js resolves at runtime.
+ */
+async function keepRuntimeUrl({
+  context,
+  request,
+  dependencyType,
+  getResolve,
+}: Record<string, any>): Promise<string | undefined> {
+  if (dependencyType !== 'url' || !request?.startsWith('.')) {
+    return undefined;
+  }
+  const file: string | undefined = await getResolve()(context, request).catch(
+    () => undefined,
+  );
+  return file
+    ? undefined
+    : `var new URL(${JSON.stringify(request)}, import.meta.url).href`;
+}
+
 export const rspackDefaultsFactory = (
   sourceRoot: string,
   relativeSourceRoot: string,
@@ -106,7 +129,10 @@ export const rspackDefaultsFactory = (
     }),
     ignoreWarnings: [/^(?!CriticalDependenciesWarning$)/],
     externals: bundleDependencies
-      ? [createBundleExternals(isEsm, externalPackages)]
+      ? [
+          createBundleExternals(isEsm, externalPackages),
+          ...(isEsm ? [keepRuntimeUrl] : []),
+        ]
       : [
           externals(isEsm ? { importType: 'module' } : {}) as any,
           ...(isEsm
@@ -121,6 +147,7 @@ export const rspackDefaultsFactory = (
                   }
                   callback();
                 },
+                keepRuntimeUrl,
               ]
             : []),
         ],
