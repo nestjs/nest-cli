@@ -523,6 +523,77 @@ describe('TypeCheckerHost', () => {
       expect(onProgramInit).toHaveBeenCalledWith(mockProgram);
     });
 
+    it('should call onTypeCheck instead of onProgramInit on next tick when initial startup reports no errors', async () => {
+      const { mockProgram, mockTsBinary, getReportWatchStatusCallback } =
+        setupWatchMocks();
+      const originalCreateWatchProgram = mockTsBinary.createWatchProgram;
+      mockTsBinary.createWatchProgram = vi.fn((host: any) => {
+        getReportWatchStatusCallback()({
+          file: undefined,
+          start: undefined,
+          length: undefined,
+          messageText: TSC_NO_ERRORS_MESSAGE,
+          category: ts.DiagnosticCategory.Message,
+          code: 0,
+        });
+        return originalCreateWatchProgram(host);
+      });
+
+      const onProgramInit = vi.fn();
+      const onTypeCheck = vi.fn();
+      typeCheckerHost.run('tsconfig.json', {
+        watch: true,
+        onProgramInit,
+        onTypeCheck,
+      });
+
+      expect(onTypeCheck).not.toHaveBeenCalled();
+      expect(onProgramInit).not.toHaveBeenCalled();
+
+      await new Promise<void>((resolve) => process.nextTick(resolve));
+
+      expect(onTypeCheck).toHaveBeenCalledTimes(1);
+      expect(onTypeCheck).toHaveBeenCalledWith(mockProgram);
+      expect(onProgramInit).not.toHaveBeenCalled();
+    });
+
+    it('should call onProgramInit and not onTypeCheck on next tick when initial startup reports type errors', async () => {
+      const { mockProgram, mockTsBinary, getReportWatchStatusCallback } =
+        setupWatchMocks();
+      const consoleErrorSpy = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const originalCreateWatchProgram = mockTsBinary.createWatchProgram;
+      mockTsBinary.createWatchProgram = vi.fn((host: any) => {
+        getReportWatchStatusCallback()({
+          file: undefined,
+          start: undefined,
+          length: undefined,
+          messageText: 'Found 1 error. Watching for file changes.',
+          category: ts.DiagnosticCategory.Message,
+          code: 0,
+        });
+        return originalCreateWatchProgram(host);
+      });
+
+      const onProgramInit = vi.fn();
+      const onTypeCheck = vi.fn();
+      typeCheckerHost.run('tsconfig.json', {
+        watch: true,
+        onProgramInit,
+        onTypeCheck,
+      });
+
+      await new Promise<void>((resolve) => process.nextTick(resolve));
+
+      expect(onProgramInit).toHaveBeenCalledTimes(1);
+      expect(onProgramInit).toHaveBeenCalledWith(mockProgram);
+      expect(onTypeCheck).not.toHaveBeenCalled();
+      expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+
+      consoleErrorSpy.mockRestore();
+    });
+
     it('should call spinner.succeed and not spinner.fail when watch setup completes', () => {
       setupWatchMocks();
 
