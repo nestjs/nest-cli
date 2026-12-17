@@ -87,11 +87,12 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
       appName,
     );
     const configuredPlugins = Array.isArray(rawPlugins) ? rawPlugins : [];
+    const silent = this.isSilent(extras.options ?? {});
     this.reportPluginCapabilities(
       configuredPlugins,
       plugins,
       typeCheck,
-      Boolean(extras.options?.silent),
+      silent,
     );
 
     const defaultOptions = rspackDefaultsFactory(
@@ -160,6 +161,7 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
         this.runTypeChecker(configuration, tsConfigPath, appName, {
           watch: true,
           typeCheck: true,
+          silent,
         });
       }
       const afterCallback = this.createAfterCallback(
@@ -174,7 +176,11 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
         'Rebuild info',
         (params: any, callback: () => void) => {
           extras.onBuildInvalidated?.();
-          console.log(`\n${INFO_PREFIX} Rspack is building your sources...\n`);
+          if (!silent) {
+            console.log(
+              `\n${INFO_PREFIX} Rspack is building your sources...\n`,
+            );
+          }
           callback();
         },
       );
@@ -194,6 +200,7 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
             this.runTypeChecker(configuration, tsConfigPath, appName, {
               watch: false,
               typeCheck: true,
+              silent,
             }),
           )
             .then(executeRspackRun)
