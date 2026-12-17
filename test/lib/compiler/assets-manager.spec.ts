@@ -1108,4 +1108,85 @@ describe('AssetsManager', () => {
       });
     });
   });
+
+  describe('watch mode trailing wildcard globs', () => {
+    const sourceRootPosix = join(process.cwd(), 'src').replace(/\\/g, '/');
+
+    const setupWatchPattern = (include: string) => {
+      const mockWatcher = new EventEmitter() as any;
+      mockWatcher.close = vi.fn().mockResolvedValue(undefined);
+      let ignoredFn: ((path: string, stats?: any) => boolean) | undefined;
+
+      vi.mocked(chokidar.watch).mockImplementation((_base, opts: any) => {
+        ignoredFn = opts?.ignored;
+        return mockWatcher;
+      });
+      vi.mocked(getValueOrDefault)
+        .mockReturnValueOnce([{ include, watchAssets: true }])
+        .mockReturnValueOnce([]) // includeLibraryAssets
+        .mockReturnValueOnce('src') // sourceRoot
+        .mockReturnValueOnce(false) // compilerOptions.watchAssets
+        .mockReturnValueOnce(undefined); // compilerOptions.allowOutsidePaths
+
+      assetsManager.copyAssets({} as any, undefined, 'dist', false);
+
+      const emitWatchedFile = (filePath: string) => {
+        const stats = { isFile: () => true } as any;
+        if (!ignoredFn?.(filePath, stats)) {
+          mockWatcher.emit('add', filePath);
+        }
+      };
+
+      return { ignoredFn: ignoredFn!, emitWatchedFile };
+    };
+
+    it('matches only direct children for "assets/*" and ignores nested files', () => {
+      const { ignoredFn, emitWatchedFile } = setupWatchPattern('assets/*');
+      const directFile = `${sourceRootPosix}/assets/a.txt`;
+      const nestedFile = `${sourceRootPosix}/assets/sub/b.txt`;
+
+      expect(ignoredFn(directFile, { isFile: () => true })).toBe(false);
+      expect(ignoredFn(nestedFile, { isFile: () => true })).toBe(true);
+
+      emitWatchedFile(directFile);
+      emitWatchedFile(nestedFile);
+      expect(copyFileSync).toHaveBeenCalledTimes(1);
+      expect(copyFileSync).toHaveBeenCalledWith(directFile, expect.any(String));
+    });
+
+    it('matches only top-level files for "*" and does not copy nested .ts files', () => {
+      const { ignoredFn, emitWatchedFile } = setupWatchPattern('*');
+      const topLevelFile = `${sourceRootPosix}/readme.txt`;
+      const nestedTsFile = `${sourceRootPosix}/users/users.service.ts`;
+
+      expect(ignoredFn(topLevelFile, { isFile: () => true })).toBe(false);
+      expect(ignoredFn(nestedTsFile, { isFile: () => true })).toBe(true);
+
+      emitWatchedFile(topLevelFile);
+      emitWatchedFile(nestedTsFile);
+      expect(copyFileSync).toHaveBeenCalledTimes(1);
+      expect(copyFileSync).toHaveBeenCalledWith(
+        topLevelFile,
+        expect.any(String),
+      );
+    });
+
+    it('still watches nested files for a bare directory entry "assets"', () => {
+      const { ignoredFn, emitWatchedFile } = setupWatchPattern('assets');
+      const nestedFile = `${sourceRootPosix}/assets/sub/b.txt`;
+
+      expect(ignoredFn(nestedFile, { isFile: () => true })).toBe(false);
+      emitWatchedFile(nestedFile);
+      expect(copyFileSync).toHaveBeenCalledWith(nestedFile, expect.any(String));
+    });
+
+    it('still watches nested files for "assets/**"', () => {
+      const { ignoredFn, emitWatchedFile } = setupWatchPattern('assets/**');
+      const nestedFile = `${sourceRootPosix}/assets/sub/b.txt`;
+
+      expect(ignoredFn(nestedFile, { isFile: () => true })).toBe(false);
+      emitWatchedFile(nestedFile);
+      expect(copyFileSync).toHaveBeenCalledWith(nestedFile, expect.any(String));
+    });
+  });
 });

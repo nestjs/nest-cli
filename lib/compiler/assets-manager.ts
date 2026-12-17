@@ -325,7 +325,8 @@ export class AssetsManager {
     const posixPath = path.replace(/\\/g, '/');
     const isIncluded =
       minimatch(posixPath, item.glob, { dot: true }) ||
-      minimatch(posixPath, `${item.glob}/**`, { dot: true });
+      (!item.glob.endsWith('*') &&
+        minimatch(posixPath, `${item.glob}/**`, { dot: true }));
     const isExcluded =
       !!item.exclude && minimatch(posixPath, item.exclude, { dot: true });
     return isIncluded && !isExcluded;
