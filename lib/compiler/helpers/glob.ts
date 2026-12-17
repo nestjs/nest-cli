@@ -215,14 +215,19 @@ export function globEntriesSync(
   const matches: GlobEntry[] = [];
 
   // A trailing `**` matches zero segments, so `base` itself can be a result,
-  // provided it actually exists on disk and is a directory.
+  // provided it exists: a missing folder matches nothing.
   if (accept(base)) {
     try {
-      if (statSync(base, { throwIfNoEntry: false })?.isDirectory()) {
-        matches.push({ path: base, isFile: false, isDirectory: true });
+      const stats = statSync(base, { throwIfNoEntry: false });
+      if (stats) {
+        matches.push({
+          path: base,
+          isFile: stats.isFile(),
+          isDirectory: stats.isDirectory(),
+        });
       }
     } catch {
-      // Unreadable base directory: report no match.
+      // Unreadable base: report no match.
     }
   }
 

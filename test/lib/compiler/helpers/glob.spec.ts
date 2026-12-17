@@ -175,11 +175,13 @@ describe('globSync', () => {
       ).toEqual([]);
     });
 
-    it('returns an empty array when a trailing globstar base path is a file', () => {
-      expect(globSync(`${root}/src/top.hbs/**`, { dot: true })).toEqual([]);
-      expect(globEntriesSync(`${root}/src/top.hbs/**`, { dot: true })).toEqual(
-        [],
-      );
+    it('returns the base path when a trailing globstar base path is a file', () => {
+      expect(globSync(`${root}/src/top.hbs/**`, { dot: true })).toEqual([
+        `${root}/src/top.hbs`,
+      ]);
+      expect(globEntriesSync(`${root}/src/top.hbs/**`, { dot: true })).toEqual([
+        { path: `${root}/src/top.hbs`, isFile: true, isDirectory: false },
+      ]);
     });
   });
 
