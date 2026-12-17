@@ -58,7 +58,7 @@ export const rspackDefaultsFactory = (
   bundleDependenciesOption: CompilerOptions['bundleDependencies'] = false,
   typeCheck = false,
 ): Record<string, any> => {
-  const { nodeExternals: externals } = loadRspackDeps();
+  const { nodeExternals: externals, rspack } = loadRspackDeps();
 
   const sourceMaps =
     tsOptions?.sourceMap || (tsOptions?.inlineSourceMap && 'inline');
@@ -154,7 +154,19 @@ export const rspackDefaultsFactory = (
             },
           ],
           exclude: /node_modules/,
-          ...(isEsm && { type: 'javascript/esm' as const }),
+          ...(isEsm && {
+            type: 'javascript/esm' as const,
+            // Rspack replaces `import.meta.url` with the path of the source file
+            // on the build machine. Node.js fills in the path of the bundle, as
+            // for `import.meta.dirname`.
+            parser: {
+              // Rspack 1 can only leave `import.meta` as a whole. In Rspack 2 an
+              // object also drops `import.meta.resolve`, unless it is listed.
+              importMeta: rspack.rspackVersion?.startsWith('1.')
+                ? false
+                : { url: false, resolve: false },
+            },
+          }),
         },
       ],
     },
