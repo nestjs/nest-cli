@@ -590,7 +590,7 @@ describe('Rspack Compiler', () => {
             expect.anything(),
             'tsconfig.json',
             undefined,
-            { watch: false, typeCheck: true },
+            { watch: false, typeCheck: true, silent: false },
           );
         } else {
           expect(runTypeCheckerSpy).not.toHaveBeenCalled();
@@ -622,9 +622,122 @@ describe('Rspack Compiler', () => {
         expect.anything(),
         'tsconfig.json',
         undefined,
-        { watch: true, typeCheck: true },
+        { watch: true, typeCheck: true, silent: false },
       );
       expect(mockWatch).toHaveBeenCalledTimes(1);
+    });
+
+    it('should forward silent=true to runTypeChecker and suppress watchRun rebuild logs when --silent is enabled', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      const runTypeCheckerSpy = vi
+        .spyOn(compiler as any, 'runTypeChecker')
+        .mockResolvedValue(undefined);
+      mockRun.mockImplementationOnce((cb) => {
+        cb(null, {
+          hasErrors: () => false,
+          toString: () => 'compiled successfully',
+        });
+      });
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      try {
+        await compiler.run(
+          makeConfiguration(),
+          'tsconfig.json',
+          undefined,
+          makeExtras({ options: { typeCheck: true, silent: true } }),
+        );
+
+        expect(runTypeCheckerSpy).toHaveBeenLastCalledWith(
+          expect.anything(),
+          'tsconfig.json',
+          undefined,
+          { watch: false, typeCheck: true, silent: true },
+        );
+
+        compiler.run(
+          makeConfiguration(),
+          'tsconfig.json',
+          undefined,
+          makeExtras({
+            watchMode: true,
+            options: { typeCheck: true, silent: true },
+          }),
+        );
+
+        expect(runTypeCheckerSpy).toHaveBeenLastCalledWith(
+          expect.anything(),
+          'tsconfig.json',
+          undefined,
+          { watch: true, typeCheck: true, silent: true },
+        );
+
+        logSpy.mockClear();
+        const watchRunHandler = mockWatchRunTapAsync.mock.calls.at(-1)?.[1];
+        const cb = vi.fn();
+        watchRunHandler?.({}, cb);
+        expect(cb).toHaveBeenCalledTimes(1);
+        expect(logSpy).not.toHaveBeenCalled();
+      } finally {
+        logSpy.mockRestore();
+      }
+    });
+
+    it('should honor npm_config_loglevel=silent for plugin capability warnings and runTypeChecker', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      const runTypeCheckerSpy = vi
+        .spyOn(compiler as any, 'runTypeChecker')
+        .mockResolvedValue(undefined);
+      mockRun.mockImplementationOnce((cb) => {
+        cb(null, {
+          hasErrors: () => false,
+          toString: () => 'compiled successfully',
+        });
+      });
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(compiler as any, 'loadPlugins').mockReturnValue({
+        beforeHooks: [],
+        afterHooks: [],
+        afterDeclarationsHooks: [],
+        readonlyVisitors: [
+          {
+            key: '@nestjs/swagger',
+            typeImports: {},
+            visit: vi.fn(),
+            collect: vi.fn().mockReturnValue({}),
+          },
+        ],
+      });
+      vi.mocked(getValueOrDefault).mockImplementation((_, propertyPath) => {
+        if (propertyPath === 'entryFile') return 'main';
+        if (propertyPath === 'compilerOptions.plugins') {
+          return ['@nestjs/swagger'];
+        }
+        return '';
+      });
+
+      vi.stubEnv('npm_config_loglevel', 'silent');
+      try {
+        await compiler.run(
+          makeConfiguration(),
+          'tsconfig.json',
+          undefined,
+          makeExtras({ options: { typeCheck: true } }),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+        logSpy.mockRestore();
+      }
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(runTypeCheckerSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        'tsconfig.json',
+        undefined,
+        { watch: false, typeCheck: true, silent: true },
+      );
+      warnSpy.mockRestore();
     });
 
     it('should reject and close watchers when runTypeChecker fails in non-watch mode', async () => {
