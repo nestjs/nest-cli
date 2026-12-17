@@ -115,7 +115,7 @@ describe('rspackDefaultsFactory', () => {
       const config = build(false);
 
       expect(nodeExternals).toHaveBeenCalled();
-      expect(config.externals).toHaveLength(2);
+      expect(config.externals).toHaveLength(3);
       expect(
         config.plugins.some(
           (plugin: object) =>
@@ -131,7 +131,7 @@ describe('rspackDefaultsFactory', () => {
       const config = build(true);
 
       expect(nodeExternals).not.toHaveBeenCalled();
-      expect(config.externals).toHaveLength(1);
+      expect(config.externals).toHaveLength(2);
       expect(config.externalsPresets).toEqual({ node: false });
       expect(
         config.plugins.some(
