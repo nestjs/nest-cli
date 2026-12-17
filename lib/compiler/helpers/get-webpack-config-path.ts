@@ -13,15 +13,28 @@ export function getWebpackConfigPath(
   cmdOptions: Record<string, any>,
   appName: string | undefined,
 ) {
-  let webpackPath = getValueOrDefault<string | undefined>(
-    configuration,
-    'compilerOptions.webpackConfigPath',
-    appName,
-    'webpackPath',
-    cmdOptions,
-  );
-  if (webpackPath) {
-    return webpackPath;
+  if (cmdOptions?.webpackPath) {
+    return cmdOptions.webpackPath as string;
+  }
+
+  const projectCompilerOptions =
+    appName !== undefined
+      ? configuration.projects?.[appName]?.compilerOptions
+      : undefined;
+
+  if (projectCompilerOptions?.webpackConfigPath) {
+    return projectCompilerOptions.webpackConfigPath;
+  }
+  if (
+    typeof projectCompilerOptions?.builder === 'object' &&
+    projectCompilerOptions.builder?.type === 'webpack' &&
+    projectCompilerOptions.builder.options?.configPath
+  ) {
+    return projectCompilerOptions.builder.options.configPath;
+  }
+
+  if (configuration.compilerOptions?.webpackConfigPath) {
+    return configuration.compilerOptions.webpackConfigPath;
   }
 
   const builder = getValueOrDefault<Builder>(

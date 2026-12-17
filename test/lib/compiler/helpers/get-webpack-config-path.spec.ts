@@ -114,4 +114,92 @@ describe('getWebpackConfigPath', () => {
       'from-compiler-options.js',
     );
   });
+
+  it('should let per-project webpack builder configPath override root webpackConfigPath', () => {
+    const config = makeConfiguration({
+      compilerOptions: {
+        webpackConfigPath: 'webpack.root.js',
+      },
+      projects: {
+        web: {
+          compilerOptions: {
+            builder: {
+              type: 'webpack',
+              options: {
+                configPath: 'apps/web/webpack.config.js',
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(getWebpackConfigPath(config, {}, 'web')).toBe(
+      'apps/web/webpack.config.js',
+    );
+  });
+
+  it('should prioritize per-project webpackConfigPath over per-project builder configPath', () => {
+    const config = makeConfiguration({
+      compilerOptions: {
+        webpackConfigPath: 'webpack.root.js',
+      },
+      projects: {
+        web: {
+          compilerOptions: {
+            webpackConfigPath: 'apps/web/webpack.override.js',
+            builder: {
+              type: 'webpack',
+              options: {
+                configPath: 'apps/web/webpack.config.js',
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(getWebpackConfigPath(config, {}, 'web')).toBe(
+      'apps/web/webpack.override.js',
+    );
+  });
+
+  it('should still let CLI webpackPath override per-project builder configPath', () => {
+    const config = makeConfiguration({
+      projects: {
+        web: {
+          compilerOptions: {
+            builder: {
+              type: 'webpack',
+              options: {
+                configPath: 'apps/web/webpack.config.js',
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(
+      getWebpackConfigPath(config, { webpackPath: 'from-cli.js' }, 'web'),
+    ).toBe('from-cli.js');
+  });
+
+  it('should not leak root webpack builder configPath when project overrides builder to non-webpack', () => {
+    const config = makeConfiguration({
+      compilerOptions: {
+        builder: {
+          type: 'webpack',
+          options: {
+            configPath: 'webpack.root.js',
+          },
+        },
+      },
+      projects: {
+        web: {
+          compilerOptions: {
+            builder: 'swc',
+          },
+        },
+      },
+    });
+    expect(getWebpackConfigPath(config, {}, 'web')).toBeUndefined();
+  });
 });

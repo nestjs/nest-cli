@@ -107,4 +107,93 @@ describe('getTscConfigPath', () => {
       'from-tsconfig-path.json',
     );
   });
+
+  it('should let per-project tsc builder configPath override root tsConfigPath', () => {
+    const config = makeConfiguration({
+      compilerOptions: {
+        tsConfigPath: 'tsconfig.root.json',
+      },
+      projects: {
+        api: {
+          compilerOptions: {
+            builder: {
+              type: 'tsc',
+              options: {
+                configPath: 'apps/api/tsconfig.app.json',
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(getTscConfigPath(config, {}, 'api')).toBe(
+      'apps/api/tsconfig.app.json',
+    );
+  });
+
+  it('should prioritize per-project tsConfigPath over per-project builder configPath', () => {
+    const config = makeConfiguration({
+      compilerOptions: {
+        tsConfigPath: 'tsconfig.root.json',
+      },
+      projects: {
+        api: {
+          compilerOptions: {
+            tsConfigPath: 'apps/api/tsconfig.override.json',
+            builder: {
+              type: 'tsc',
+              options: {
+                configPath: 'apps/api/tsconfig.app.json',
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(getTscConfigPath(config, {}, 'api')).toBe(
+      'apps/api/tsconfig.override.json',
+    );
+  });
+
+  it('should still let CLI path override per-project builder configPath', () => {
+    const config = makeConfiguration({
+      projects: {
+        api: {
+          compilerOptions: {
+            builder: {
+              type: 'tsc',
+              options: {
+                configPath: 'apps/api/tsconfig.app.json',
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(getTscConfigPath(config, { path: 'from-cli.json' }, 'api')).toBe(
+      'from-cli.json',
+    );
+  });
+
+  it('should not leak root tsc builder configPath when project overrides builder to non-tsc', () => {
+    const config = makeConfiguration({
+      compilerOptions: {
+        builder: {
+          type: 'tsc',
+          options: {
+            configPath: 'tsconfig.root-tsc.json',
+          },
+        },
+      },
+      projects: {
+        api: {
+          compilerOptions: {
+            builder: 'swc',
+          },
+        },
+      },
+    });
+    const result = getTscConfigPath(config, {}, 'api');
+    expect(result).not.toBe('tsconfig.root-tsc.json');
+  });
 });

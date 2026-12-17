@@ -14,15 +14,28 @@ export function getTscConfigPath(
   cmdOptions: Record<string, any>,
   appName: string | undefined,
 ) {
-  let tsconfigPath = getValueOrDefault<string | undefined>(
-    configuration,
-    'compilerOptions.tsConfigPath',
-    appName,
-    'path',
-    cmdOptions,
-  );
-  if (tsconfigPath) {
-    return tsconfigPath;
+  if (cmdOptions?.path) {
+    return cmdOptions.path as string;
+  }
+
+  const projectCompilerOptions =
+    appName !== undefined
+      ? configuration.projects?.[appName]?.compilerOptions
+      : undefined;
+
+  if (projectCompilerOptions?.tsConfigPath) {
+    return projectCompilerOptions.tsConfigPath;
+  }
+  if (
+    typeof projectCompilerOptions?.builder === 'object' &&
+    projectCompilerOptions.builder?.type === 'tsc' &&
+    projectCompilerOptions.builder.options?.configPath
+  ) {
+    return projectCompilerOptions.builder.options.configPath;
+  }
+
+  if (configuration.compilerOptions?.tsConfigPath) {
+    return configuration.compilerOptions.tsConfigPath;
   }
 
   const builder = getValueOrDefault<Builder>(
@@ -31,7 +44,7 @@ export function getTscConfigPath(
     appName,
   );
 
-  tsconfigPath =
+  const tsconfigPath =
     typeof builder === 'object' && builder?.type === 'tsc'
       ? builder.options?.configPath
       : undefined;
