@@ -1,9 +1,62 @@
 import { ChildProcess, fork } from 'child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
+import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FOUND_NO_ISSUES_METADATA_GENERATION_SKIPPED } from '../../lib/compiler/swc/constants.js';
+
+// Remembers every class it has seen, like the visitors of "@nestjs/swagger" and
+// "@nestjs/graphql", and throws on a class without a name, as the Swagger one
+// does. With "broken", the generated file never passes the check and each
+// visitor instance writes a different one.
+const PLUGIN = `
+const ts = require(${JSON.stringify(createRequire(import.meta.url).resolve('typescript'))});
+const { basename } = require('path');
+const { factory } = ts;
+const object = (name, value) => factory.createObjectLiteralExpression([
+  factory.createPropertyAssignment(name, factory.createIdentifier(value)),
+]);
+let instances = 0;
+exports.before = () => () => (sourceFile) => sourceFile;
+exports.ReadonlyVisitor = class {
+  constructor({ broken }) {
+    this.extra = broken ? { ['Run' + instances++]: object('type', 'missing') } : {};
+    this.files = {};
+    this.typeImports = {};
+  }
+  visit(program, sourceFile) {
+    if (!sourceFile.fileName.endsWith('.dto.ts')) return;
+    const path = './' + basename(sourceFile.fileName, '.ts');
+    this.typeImports[path] = 'await import("' + path + '")';
+    this.files[path] ??= {};
+    for (const { name } of sourceFile.statements.filter(ts.isClassDeclaration)) {
+      if (!name) throw new Error('Found a class without a name');
+      this.files[path][name.text] = object('type', 't["' + path + '"].' + name.text);
+    }
+  }
+  collect() {
+    return {
+      models: Object.entries(this.files).map(([path, classes]) => [
+        factory.createCallExpression(
+          factory.createToken(ts.SyntaxKind.ImportKeyword),
+          undefined,
+          [factory.createStringLiteral(path)],
+        ),
+        { ...classes, ...this.extra },
+      ]),
+    };
+  }
+};
+`;
 
 describe('Forked Type-Checker E2E', () => {
   let child: ChildProcess | undefined;
@@ -165,5 +218,149 @@ describe('Forked Type-Checker E2E', () => {
 
     child.disconnect();
     await expect(exitPromise).resolves.toEqual({ code: 0, signal: null });
+  });
+
+  describe('plugin metadata', () => {
+    let output: string;
+
+    const write = (file: string, content: string) =>
+      writeFileSync(join(tempDir!, 'src', file), content);
+    const readMetadata = () =>
+      readFileSync(join(tempDir!, 'src/metadata.ts'), 'utf8');
+    const countFailedChecks = () =>
+      (output.match(/Found \d+ errors?\./g) ?? []).length;
+    const waitFor = <T>(callback: () => T | Promise<T>) =>
+      vi.waitFor(callback, { timeout: 20_000, interval: 100 });
+    // The check after a write to the metadata must not change it back.
+    const expectMetadataToSettle = async (
+      assert: (metadata: string) => void,
+    ) => {
+      await waitFor(() => assert(readMetadata()));
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      assert(readMetadata());
+    };
+
+    async function startChecker(pluginOptions = {}) {
+      tempDir = realpathSync(mkdtempSync(join(tmpdir(), 'nest-forked-tc-')));
+      const pluginDir = join(tempDir, 'node_modules/dto-plugin');
+      mkdirSync(pluginDir, { recursive: true });
+      writeFileSync(join(pluginDir, 'plugin.js'), PLUGIN);
+      writeFileSync(
+        join(tempDir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            target: 'ES2021',
+            module: 'commonjs',
+            skipLibCheck: true,
+            types: [],
+          },
+          include: ['src/**/*'],
+        }),
+      );
+      mkdirSync(join(tempDir, 'src'));
+      write('cat.dto.ts', 'export class CatDto {}\n');
+      write('dog.dto.ts', 'export class DogDto {}\n');
+      write(
+        'metadata.ts',
+        `export default async () => [
+          (await import('./cat.dto')).CatDto,
+          (await import('./dog.dto')).DogDto,
+        ];\n`,
+      );
+
+      output = '';
+      child = fork(
+        resolve('lib/compiler/swc/forked-type-checker.js'),
+        [
+          join(tempDir, 'tsconfig.json'),
+          'undefined',
+          'src',
+          JSON.stringify([{ name: 'dto-plugin', options: pluginOptions }]),
+        ],
+        { cwd: tempDir, silent: true },
+      );
+      child.stdout?.on('data', (chunk) => (output += chunk));
+      child.stderr?.on('data', (chunk) => (output += chunk));
+
+      await waitFor(() => expect(readMetadata()).toContain('eslint-disable'));
+    }
+
+    it('regenerates the metadata after a class is renamed', async () => {
+      await startChecker();
+
+      write('cat.dto.ts', 'export class KittenDto {}\n');
+
+      await expectMetadataToSettle((metadata) => {
+        expect(metadata).toContain('KittenDto');
+        expect(metadata).not.toContain('CatDto');
+      });
+    });
+
+    it('keeps regenerating the metadata after a plugin throws on code being edited', async () => {
+      await startChecker();
+
+      write('cat.dto.ts', 'export class {}\n');
+      await waitFor(() =>
+        expect(output).toContain('Found a class without a name'),
+      );
+
+      write('cat.dto.ts', 'export class KittenDto {}\n');
+
+      await expectMetadataToSettle((metadata) => {
+        expect(metadata).toContain('KittenDto');
+        expect(metadata).not.toContain('CatDto');
+      });
+    });
+
+    it('regenerates the metadata after files are renamed and removed', async () => {
+      await startChecker();
+
+      renameSync(
+        join(tempDir!, 'src/cat.dto.ts'),
+        join(tempDir!, 'src/kitten.dto.ts'),
+      );
+
+      await expectMetadataToSettle((metadata) => {
+        expect(metadata).toContain('./kitten.dto');
+        expect(metadata).not.toContain('./cat.dto');
+      });
+
+      rmSync(join(tempDir!, 'src/dog.dto.ts'));
+
+      await expectMetadataToSettle((metadata) => {
+        expect(metadata).toContain('./kitten.dto');
+        expect(metadata).not.toContain('./dog.dto');
+      });
+    });
+
+    it('keeps the metadata while only other files have errors', async () => {
+      await startChecker();
+      const metadata = readMetadata();
+
+      write(
+        'cat.dto.ts',
+        'export class CatDto {}\nexport class CowDto {}\nexport const port: number = "3000";\n',
+      );
+
+      await waitFor(() => expect(countFailedChecks()).toBeGreaterThan(0));
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      expect(readMetadata()).toBe(metadata);
+    });
+
+    it('does not keep rewriting metadata that cannot pass the type check', async () => {
+      await startChecker({ broken: true });
+
+      for (const name of ['KittenDto', 'CowDto']) {
+        write('cat.dto.ts', `export class ${name} {}\n`);
+
+        await waitFor(async () => {
+          expect(readMetadata()).toContain(name);
+          const failedChecks = countFailedChecks();
+          await new Promise((resolve) => setTimeout(resolve, 1_500));
+          expect(countFailedChecks()).toBe(failedChecks);
+        });
+      }
+      expect(child!.exitCode).toBeNull();
+    });
   });
 });
