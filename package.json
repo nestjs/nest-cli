@@ -86,7 +86,7 @@
     "tsconfig-paths-webpack-plugin": "4.2.0",
     "vite": "8.4.4",
     "vitest": "5.1.2",
-    "webpack": "5.113.0",
+    "webpack": "5.114.0",
     "webpack-node-externals": "3.0.0"
   },
   "lint-staged": {
