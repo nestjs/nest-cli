@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -81,6 +81,62 @@ it('should watch env files only after the first successful compilation', async (
     removeTempDir(dir);
   }
 });
+
+it.skipIf(process.platform === 'win32').each([true, false])(
+  'preserves literal application arguments when shell is %s',
+  (shell) => {
+    const dir = createTempDir('nest-e2e-start-args-');
+    const write = (name: string, content: string) =>
+      writeFileContent(path.join(dir, name), content);
+    try {
+      write('nest-cli.json', JSON.stringify({ sourceRoot: 'src' }));
+      write(
+        'tsconfig.json',
+        JSON.stringify({
+          compilerOptions: {
+            rootDir: 'src',
+            outDir: 'dist',
+            module: 'nodenext',
+            types: [],
+          },
+          include: ['src'],
+        }),
+      );
+      write(
+        'src/main.ts',
+        'declare const process: { argv: string[] }; console.log(JSON.stringify(process.argv.slice(2)));',
+      );
+      const args = [
+        '{"label":"$NEST_ARGV_TEST","price":"$100"}',
+        'first\nsecond',
+        'tab\tseparated',
+        'backslash\\path',
+        'single\' and double" quote',
+        '',
+      ];
+      const result = spawnSync(
+        process.execPath,
+        [
+          path.resolve('bin/nest.js'),
+          'start',
+          shell ? '--shell' : '--no-shell',
+          '--',
+          ...args,
+        ],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+          env: { ...process.env, NEST_ARGV_TEST: 'expanded' },
+          timeout: 30_000,
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout.trim())).toEqual(args);
+    } finally {
+      removeTempDir(dir);
+    }
+  },
+);
 
 describe('Start Command - CJS project (e2e)', () => {
   let tmpDir: string;
