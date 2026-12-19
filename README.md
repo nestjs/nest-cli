@@ -32,6 +32,15 @@ $ npm install -g @nestjs/cli
 
 Learn more in the [official documentation](https://docs.nestjs.com/cli/overview).
 
+### Local configuration changes
+
+Run `nest info --changes` to include a local Git summary for tracked
+`package.json`, `nest-cli.json`, `tsconfig.json` and `tsconfig.build.json` in the
+current directory. For example, `nest-cli.json:8 (+2 -1)` points to the first
+added line and counts the additions and removals since HEAD. The summary
+includes staged and unstaged edits without printing their contents.
+Deletion-only edits show the file without a new line number.
+
 ## Observability
 
 `nest new` offers to set up [NestJS Observe](https://observe.nestjs.com/?ref=readme-cli), the official observability platform for Nest, and once the dependencies are installed, to link the project to it: `npx @nestjs/observe link` writes the app key and secret into `.env`. Pass `--observe` or `--no-observe` to decide without being prompted. From then on the application's requests, jobs, errors, queries and traces are reported with no further setup. See [`nest new`](https://docs.nestjs.com/cli/usages#nest-new) and the [Observability](https://docs.nestjs.com/observability/overview) chapter.

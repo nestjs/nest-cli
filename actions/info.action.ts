@@ -10,6 +10,7 @@ import {
   PackageManagerFactory,
 } from '../lib/package-managers/index.js';
 import { BANNER, MESSAGES } from '../lib/ui/index.js';
+import { configChanges } from '../lib/utils/config-changes.js';
 import osName from '../lib/utils/os-info.utils.js';
 import { AbstractAction } from './abstract.action.js';
 
@@ -49,11 +50,22 @@ export class InfoAction extends AbstractAction {
     '@nestjs/websockets',
   ];
 
-  public async handle() {
+  public async handle(options?: { changes?: boolean }) {
     this.manager = await PackageManagerFactory.find();
     this.displayBanner();
     await this.displaySystemInformation();
     await this.displayNestInformation();
+    if (options?.changes) {
+      console.info(green`[Local configuration changes since HEAD]`);
+      try {
+        const lines = await configChanges(process.cwd());
+        console.info(lines.join('\n') || 'No tracked configuration changes.');
+      } catch {
+        console.info(
+          'Configuration changes unavailable. Check Git and the current revision.',
+        );
+      }
+    }
   }
 
   private displayBanner() {

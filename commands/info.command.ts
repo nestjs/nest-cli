@@ -8,10 +8,15 @@ export class InfoCommand extends AbstractCommand {
       .command('info')
       .alias('i')
       .description('Display Nest project details.')
-      .action(async (command: Command) => {
+      .option(
+        '--changes',
+        'Summarize local changes to tracked project configuration.',
+      )
+      .action(async (command: Command & { changes?: boolean }) => {
         exitIfExtraArgs(command, 0);
 
-        await this.action.handle();
+        if (command.changes) await this.action.handle({ changes: true });
+        else await this.action.handle();
       });
   }
 }
