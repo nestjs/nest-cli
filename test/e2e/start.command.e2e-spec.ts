@@ -25,6 +25,50 @@ import {
   writeFileContent,
 } from './helpers.js';
 
+it.each(['explicit', 'composite', 'implicit'])(
+  'starts a tsc application with %s root above sourceRoot',
+  (rootKind) => {
+    const dir = createTempDir('nest-e2e-start-root-');
+    const write = (name: string, content: string) =>
+      writeFileContent(path.join(dir, name), content);
+    try {
+      const configPath =
+        rootKind === 'explicit' ? 'tsconfig.json' : 'workspace/tsconfig.json';
+      write('nest-cli.json', JSON.stringify({ sourceRoot: 'workspace/src' }));
+      write(
+        configPath,
+        JSON.stringify({
+          compilerOptions: {
+            ...(rootKind === 'explicit'
+              ? { rootDir: 'workspace', outDir: 'dist' }
+              : {
+                  ...(rootKind === 'composite' ? { composite: true } : {}),
+                  outDir: '../dist',
+                }),
+            module: 'nodenext',
+            types: [],
+          },
+          include: [rootKind === 'explicit' ? 'workspace/**/*.ts' : '**/*.ts'],
+        }),
+      );
+      write('workspace/src/main.ts', 'console.log("entry executed");');
+      if (rootKind === 'implicit') {
+        write('workspace/setup.ts', 'export {};');
+      }
+
+      const { stdout, stderr, exitCode } = runNestRaw(
+        `start --builder tsc --path ${configPath} --no-shell`,
+        dir,
+      );
+
+      expect(exitCode, stderr).toBe(0);
+      expect(stdout).toContain('entry executed');
+    } finally {
+      removeTempDir(dir);
+    }
+  },
+);
+
 it('should watch env files only after the first successful compilation', async () => {
   const dir = createTempDir('nest-e2e-watch-env-');
   const write = (name: string, content: string) =>
