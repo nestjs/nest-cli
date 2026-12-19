@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as ts from 'typescript';
 import { requiresExplicitImportExtensions } from '../../../../lib/compiler/helpers/requires-explicit-import-extensions.js';
 import {
   appendJsExtensionIfMissing,
+  PluginMetadataGenerator,
   rewriteAsyncImportString,
   rewriteCollectedMetadataForNodeNext,
   rewriteImportExpressionForNodeNext,
 } from '../../../../lib/compiler/plugins/plugin-metadata-generator';
+import { TypeScriptBinaryLoader } from '../../../../lib/compiler/typescript-loader.js';
 
 function createImportCall(specifier: string): ts.CallExpression {
   return ts.factory.createCallExpression(
@@ -236,5 +238,23 @@ describe('PluginMetadataGenerator (#3364: nodenext import extensions)', () => {
         'import("./app.controller.js")',
       );
     });
+  });
+});
+
+describe('PluginMetadataGenerator construction', () => {
+  // Every compiler builds one through BaseCompiler, including the native
+  // TypeScript 7 compiler, where loading the classic API throws.
+  it('does not load the classic TypeScript API until it is used', () => {
+    const load = vi
+      .spyOn(TypeScriptBinaryLoader.prototype, 'load')
+      .mockImplementation(() => {
+        throw new Error('classic API unavailable');
+      });
+    try {
+      expect(() => new PluginMetadataGenerator()).not.toThrow();
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
   });
 });
