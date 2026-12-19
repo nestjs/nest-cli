@@ -11,6 +11,10 @@ import { isMissingLazyImport } from './lazy-imports.js';
 
 const require = createRequire(import.meta.url);
 
+// ts-loader 10 requires TypeScript 7 and no longer supports getCustomTransformers.
+export const WEBPACK_INSTALL_COMMAND =
+  'npm install --save-dev webpack webpack-node-externals tsconfig-paths-webpack-plugin ts-loader@9 fork-ts-checker-webpack-plugin';
+
 /**
  * Wraps a `require` of an optional webpack dependency so a missing package
  * reports the install command instead of a raw MODULE_NOT_FOUND. Every
@@ -35,7 +39,7 @@ function withInstallAdvice<T>(load: () => T): T {
       e?.message?.match?.(/Cannot find.*?'([^']+)'/)?.[1] ?? 'webpack';
     throw new Error(
       `The "${pkg}" package is required when using the webpack compiler but could not be found. ` +
-        `Please install it:\n\n  npm install --save-dev webpack webpack-node-externals tsconfig-paths-webpack-plugin ts-loader fork-ts-checker-webpack-plugin\n`,
+        `Please install it:\n\n  ${WEBPACK_INSTALL_COMMAND}\n`,
       { cause: e },
     );
   }

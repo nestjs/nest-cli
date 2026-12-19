@@ -6,7 +6,10 @@ import { INFO_PREFIX } from '../ui/index.js';
 import { isEsmProject } from '../utils/is-esm-project.js';
 import { AssetsManager } from './assets-manager.js';
 import { BaseCompiler } from './base-compiler.js';
-import { webpackDefaultsFactory } from './defaults/webpack-defaults.js';
+import {
+  WEBPACK_INSTALL_COMMAND,
+  webpackDefaultsFactory,
+} from './defaults/webpack-defaults.js';
 import {
   BundlerCallbackCompletion,
   createBundlerAfterCallback,
@@ -29,7 +32,7 @@ function loadWebpack(): typeof webpack {
   } catch {
     throw new Error(
       'webpack is not installed. To use the webpack compiler, install the required packages:\n\n' +
-        '  npm install --save-dev webpack webpack-node-externals tsconfig-paths-webpack-plugin ts-loader\n',
+        `  ${WEBPACK_INSTALL_COMMAND}\n`,
     );
   }
 }
