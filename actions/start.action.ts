@@ -165,9 +165,12 @@ export class StartAction extends BuildAction {
       clearTimeout(pendingRestartTimer);
       pendingRestartTimer = undefined;
     };
-    const killChildProcess = (child: ChildProcess | undefined) => {
+    const killChildProcess = (
+      child: ChildProcess | undefined,
+      signal?: NodeJS.Signals,
+    ) => {
       if (child?.pid !== undefined) {
-        killProcessSync(child.pid);
+        killProcessSync(child.pid, signal);
       }
     };
 
@@ -183,7 +186,17 @@ export class StartAction extends BuildAction {
         // (onModuleDestroy, beforeApplicationShutdown, onApplicationShutdown)
         // can run to completion. The CLI parent will exit when the child
         // exits, see the child's exit handler below.
-        childProcessRef.kill(signal);
+        //
+        // Signal the whole tree, as Ctrl+C in a terminal does: with a shell,
+        // the child can be a `/bin/sh` that runs the app as its own child
+        // (dash on Debian and Ubuntu does), and the shell does not pass the
+        // signal on. treeKillSync force-kills on Windows, where Ctrl+C
+        // reaches every process attached to the console anyway.
+        if (process.platform === 'win32') {
+          childProcessRef.kill(signal);
+        } else {
+          killChildProcess(childProcessRef, signal);
+        }
       } else {
         process.exit();
       }
