@@ -75,9 +75,6 @@ export class NativeWatchCompiler extends NativeCompilerBase<NativeWatchCompilerE
       if (rebuild) {
         this.program?.dispose();
         this.program = undefined;
-        // Without this the server serves the old contents of changed files
-        // (and of the tsconfig) to the new program.
-        api.clearSourceFileCache();
       }
       const {
         options,

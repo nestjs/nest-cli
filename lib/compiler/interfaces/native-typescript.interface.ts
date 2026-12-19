@@ -75,8 +75,6 @@ export interface NativeApi extends NativeFormatDiagnosticsHost {
     compilerOptions: NativeCompilerOptions,
     options?: NativeCreateProgramOptions,
   ): NativeProgram;
-  /** Drops the server's cached source files so changed files are re-read. */
-  clearSourceFileCache(): void;
   close(): void;
 }
 

@@ -83,7 +83,6 @@ describe('NativeWatchCompiler (tsc builder on TypeScript 7.1+, watch mode)', () 
     programs = [];
     api = {
       createProgram: vi.fn(() => makeProgram()),
-      clearSourceFileCache: vi.fn(),
     };
     typescriptLoader = {
       getNativeModule: vi.fn(() => ({
@@ -152,7 +151,7 @@ describe('NativeWatchCompiler (tsc builder on TypeScript 7.1+, watch mode)', () 
     );
   });
 
-  it('batches file events into one fresh program and drops the cache', async () => {
+  it('batches file events into one fresh program', async () => {
     await compiler.run(configuration, 'tsconfig.json', undefined, {
       preserveWatchOutput: true,
     });
@@ -169,7 +168,6 @@ describe('NativeWatchCompiler (tsc builder on TypeScript 7.1+, watch mode)', () 
       expect.anything(),
     );
     expect(programs[0].dispose).toHaveBeenCalledTimes(1);
-    expect(api.clearSourceFileCache).toHaveBeenCalledTimes(1);
   });
 
   it('ignores events under outDir and node_modules', async () => {

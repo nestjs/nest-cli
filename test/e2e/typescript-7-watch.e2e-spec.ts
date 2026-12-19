@@ -20,8 +20,8 @@ import {
 
 /**
  * Watch mode of the `tsc` builder against the native TypeScript compiler
- * (`typescript@rc`, 7.1+). Same skip policy as typescript-7.e2e-spec.ts: skip
- * only when the release candidate cannot be installed; fail when it installs
+ * (`typescript@^7.1`). Same skip policy as typescript-7.e2e-spec.ts: skip
+ * only when TypeScript 7 cannot be installed; fail when it installs
  * but no longer exposes the program API.
  */
 describe('Watch mode with TypeScript 7 (e2e)', () => {
@@ -46,10 +46,10 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
     tmpDir = createTempDir('nest-e2e-ts7-watch-');
     appPath = scaffoldAppWithDeps(tmpDir, 'ts7-watch-app');
     try {
-      npmInstall(appPath, '--save-dev typescript@rc');
+      npmInstall(appPath, '--save-dev typescript@^7.1');
     } catch (error) {
       console.warn(
-        `TypeScript 7 watch e2e skipped: typescript@rc install failed: ${error}`,
+        `TypeScript 7 watch e2e skipped: typescript@^7.1 install failed: ${error}`,
       );
       return;
     }
@@ -68,7 +68,7 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
     ).includes('true');
     if (!hasProgramApi) {
       throw new Error(
-        'typescript@rc installed, but typescript/sync no longer exposes API.prototype.createProgram',
+        'typescript@^7.1 installed, but typescript/sync no longer exposes API.prototype.createProgram',
       );
     }
 
