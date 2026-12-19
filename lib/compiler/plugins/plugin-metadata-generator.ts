@@ -163,10 +163,12 @@ export class PluginMetadataGenerator {
   private readonly pluginMetadataPrinter = new PluginMetadataPrinter();
   private readonly typeCheckerHost = new TypeCheckerHost();
   private readonly typescriptLoader = new TypeScriptBinaryLoader();
-  private readonly tsBinary: typeof ts;
+  private tsBinaryRef?: typeof ts;
 
-  constructor() {
-    this.tsBinary = this.typescriptLoader.load();
+  // Loaded on first use: BaseCompiler creates a generator for every compiler,
+  // including the native TypeScript 7 one, where the classic API throws.
+  private get tsBinary(): typeof ts {
+    return (this.tsBinaryRef ??= this.typescriptLoader.load());
   }
 
   generate(options: PluginMetadataGenerateOptions): boolean | void {

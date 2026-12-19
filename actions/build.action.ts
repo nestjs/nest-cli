@@ -281,32 +281,41 @@ export class BuildAction extends AbstractAction {
     };
 
     const parallel = options.parallel;
-    if (parallel && appBuildContexts.length > 1) {
-      // Coerce to a positive integer; fall back to unlimited for any
-      // non-positive or non-finite value to guard against an infinite loop
-      // when `i += concurrency` would never advance.
-      const requested =
-        typeof parallel === 'number' ? parallel : appBuildContexts.length;
-      const concurrency =
-        Number.isFinite(requested) && requested >= 1
-          ? Math.floor(requested)
-          : appBuildContexts.length;
-      for (let i = 0; i < appBuildContexts.length; i += concurrency) {
-        const chunk = appBuildContexts.slice(i, i + concurrency);
-        const results = await Promise.allSettled(
-          chunk.map((context) => buildApp(context)),
-        );
-        const firstFailure = results.find(
-          (result): result is PromiseRejectedResult =>
-            result.status === 'rejected',
-        );
-        if (firstFailure) {
-          throw firstFailure.reason;
+    try {
+      if (parallel && appBuildContexts.length > 1) {
+        // Coerce to a positive integer; fall back to unlimited for any
+        // non-positive or non-finite value to guard against an infinite loop
+        // when `i += concurrency` would never advance.
+        const requested =
+          typeof parallel === 'number' ? parallel : appBuildContexts.length;
+        const concurrency =
+          Number.isFinite(requested) && requested >= 1
+            ? Math.floor(requested)
+            : appBuildContexts.length;
+        for (let i = 0; i < appBuildContexts.length; i += concurrency) {
+          const chunk = appBuildContexts.slice(i, i + concurrency);
+          const results = await Promise.allSettled(
+            chunk.map((context) => buildApp(context)),
+          );
+          const firstFailure = results.find(
+            (result): result is PromiseRejectedResult =>
+              result.status === 'rejected',
+          );
+          if (firstFailure) {
+            throw firstFailure.reason;
+          }
+        }
+      } else {
+        for (const context of appBuildContexts) {
+          await buildApp(context);
         }
       }
-    } else {
-      for (const context of appBuildContexts) {
-        await buildApp(context);
+    } finally {
+      // `TsConfigProvider` opens the native API session to read the tsconfig;
+      // builders other than `tsc` never use it afterwards, and `tsc` closes
+      // it itself. Watch mode keeps the process alive, nothing to release.
+      if (!watchMode) {
+        this.tsLoader.closeNativeApi();
       }
     }
   }
@@ -401,6 +410,17 @@ export class BuildAction extends AbstractAction {
     assetsManager: AssetsManager,
     watchRestartHooks: WatchRestartHooks = {},
   ) {
+    if (this.tsLoader.isNativeApiRequired()) {
+      return this.runNativeTsc(
+        watchMode,
+        options,
+        configuration,
+        pathToTsconfig,
+        appName,
+        onSuccess,
+        assetsManager,
+      );
+    }
     if (watchMode) {
       const { WatchCompiler } =
         await import('../lib/compiler/watch-compiler.js');
@@ -441,6 +461,49 @@ export class BuildAction extends AbstractAction {
         await assetsManager.closeWatchers();
       }
     }
+  }
+
+  /**
+   * `tsc` builder on the native TypeScript compiler (TypeScript 7.1+), which
+   * ships no classic compiler API but exposes `typescript/sync`.
+   */
+  private async runNativeTsc(
+    watchMode: boolean,
+    options: Record<string, any>,
+    configuration: Required<Configuration>,
+    pathToTsconfig: string,
+    appName: string | undefined,
+    onSuccess: (() => void) | undefined,
+    assetsManager: AssetsManager,
+  ) {
+    if (watchMode) {
+      const { NativeWatchCompiler } =
+        await import('../lib/compiler/native/native-watch-compiler.js');
+      const watchCompiler = new NativeWatchCompiler(
+        this.pluginsLoader,
+        this.tsConfigProvider,
+        this.tsLoader,
+      );
+      await watchCompiler.run(
+        configuration,
+        pathToTsconfig,
+        appName,
+        // Left undefined when the flag is absent so the compiler can fall
+        // through to the tsconfig 'preserveWatchOutput' option.
+        { preserveWatchOutput: options.preserveWatchOutput },
+        onSuccess,
+      );
+      return;
+    }
+    const { NativeCompiler } =
+      await import('../lib/compiler/native/native-compiler.js');
+    const compiler = new NativeCompiler(
+      this.pluginsLoader,
+      this.tsConfigProvider,
+      this.tsLoader,
+    );
+    compiler.run(configuration, pathToTsconfig, appName, undefined, onSuccess);
+    await assetsManager.closeWatchers();
   }
 
   private async getWebpackConfigFactoryByPath(
