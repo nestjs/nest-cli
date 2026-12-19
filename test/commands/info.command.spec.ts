@@ -30,6 +30,16 @@ describe('InfoCommand', () => {
     expect(action.handle).toHaveBeenCalledWith();
   });
 
+  it('forwards the configuration changes request', async () => {
+    await buildProgram(action).parseAsync([
+      'node',
+      'nest',
+      'info',
+      '--changes',
+    ]);
+    expect(action.handle).toHaveBeenCalledWith({ changes: true });
+  });
+
   it('responds to the "i" alias', async () => {
     const program = buildProgram(action);
 

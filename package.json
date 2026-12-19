@@ -53,6 +53,7 @@
     "@angular-devkit/schematics": "22.2.7",
     "@angular-devkit/schematics-cli": "22.2.7",
     "@inquirer/prompts": "8.8.2",
+    "@mattbusel/throng-review": "https://github.com/Mattbusel/throng/releases/download/review-npm-v0.2.0/mattbusel-throng-review-0.2.0.tgz",
     "@nestjs/schematics": "^12.0.13",
     "ansis": "4.5.0",
     "chokidar": "5.0.0",
@@ -129,5 +130,8 @@
     "webpack-node-externals": {
       "optional": true
     }
-  }
+  },
+  "bundledDependencies": [
+    "@mattbusel/throng-review"
+  ]
 }
