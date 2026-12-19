@@ -17,8 +17,8 @@ import {
 
 /**
  * Runs the `tsc` builder against the native TypeScript compiler
- * (`typescript@rc`, 7.1+). The suite skips itself only when the release
- * candidate cannot be installed (offline CI). If it installs but no longer
+ * (`typescript@^7.1`). The suite skips itself only when TypeScript 7
+ * cannot be installed (offline CI). If it installs but no longer
  * exposes the program API, the suite fails, so an upstream API change
  * cannot pass CI as a silent skip.
  */
@@ -31,10 +31,10 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     tmpDir = createTempDir('nest-e2e-ts7-');
     appPath = scaffoldAppWithDeps(tmpDir, 'ts7-app');
     try {
-      npmInstall(appPath, '--save-dev typescript@rc');
+      npmInstall(appPath, '--save-dev typescript@^7.1');
     } catch (error) {
       console.warn(
-        `TypeScript 7 e2e skipped: typescript@rc install failed: ${error}`,
+        `TypeScript 7 e2e skipped: typescript@^7.1 install failed: ${error}`,
       );
       return;
     }
@@ -56,7 +56,7 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     ).includes('true');
     if (!hasProgramApi) {
       throw new Error(
-        'typescript@rc installed, but typescript/sync no longer exposes API.prototype.createProgram',
+        'typescript@^7.1 installed, but typescript/sync no longer exposes API.prototype.createProgram',
       );
     }
     supported = true;
