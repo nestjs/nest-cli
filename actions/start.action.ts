@@ -357,7 +357,13 @@ export class StartAction extends BuildAction {
       //   nest start -- '\'{"foo": "bar"}\''
       childProcessArgs = process.argv.slice(argsStartIndex + 1);
       if (options.shell) {
-        childProcessArgs = childProcessArgs.map((arg) => JSON.stringify(arg));
+        // POSIX double quotes preserve literal whitespace but still require
+        // escaping shell expansion characters, quotes and backslashes.
+        childProcessArgs = childProcessArgs.map((arg) =>
+          process.platform === 'win32'
+            ? JSON.stringify(arg)
+            : `"${arg.replace(/["\\$`]/g, '\\$&')}"`,
+        );
       }
     }
     if (options.shell && outputFilePath.indexOf(' ') >= 0) {
