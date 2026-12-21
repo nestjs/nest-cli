@@ -3,7 +3,7 @@ import { watch } from 'chokidar';
 import { EventEmitter } from 'events';
 import { mkdir, mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('chokidar', () => ({ watch: vi.fn() }));
@@ -109,6 +109,21 @@ describe('StartAction', () => {
     it('should quote extra arguments when shell is enabled', () => {
       const command = run(true)[0] as string;
       expect(command).toContain('"--port" "{\\"a\\": 1}"');
+    });
+
+    it('should prefer the sourceRoot entry to the one under the TypeScript root', () => {
+      vi.mocked(spawn).mockReturnValue(createMockChild());
+      const onSuccess = (startAction as any).createOnSuccessHook(
+        'main',
+        'src',
+        false,
+        'dist',
+        'node',
+        { shell: false, tsRootDir: resolve('src') },
+      );
+      onSuccess();
+      const args = vi.mocked(spawn).mock.calls[0][1] as string[];
+      expect(args).toContain(join('dist', 'src', 'main'));
     });
 
     it('should not quote an output path with a space when shell is disabled', () => {

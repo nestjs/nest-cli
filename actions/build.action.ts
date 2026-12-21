@@ -93,29 +93,7 @@ export class BuildAction extends AbstractAction {
     }
 
     const appBuildContexts = appNames.map((appName) => {
-      const hasCliBuilder = options.builder !== undefined;
-      // A builder set on the project itself is more specific than a root
-      // `webpack: true`, which projects otherwise inherit
-      const projectCompilerOptions = appName
-        ? configuration.projects?.[appName]?.compilerOptions
-        : undefined;
-      const hasProjectBuilder =
-        projectCompilerOptions?.builder !== undefined &&
-        projectCompilerOptions.webpack === undefined;
-      const isWebpackEnabled =
-        options.webpack === true ||
-        (!hasCliBuilder &&
-          !hasProjectBuilder &&
-          getValueOrDefault<boolean>(
-            configuration,
-            'compilerOptions.webpack',
-            appName,
-            'webpack',
-            options,
-          ));
-      const builder = isWebpackEnabled
-        ? ({ type: 'webpack' } as const)
-        : getBuilder(configuration, options, appName);
+      const builder = getBuilder(configuration, options, appName);
       const pathToTsconfig = getTscConfigPath(configuration, options, appName);
       const {
         exclude,
