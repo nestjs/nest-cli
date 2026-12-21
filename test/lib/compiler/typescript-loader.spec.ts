@@ -187,6 +187,17 @@ describe('TypeScriptBinaryLoader (installed TypeScript detection)', () => {
     expect(loader.isNativeApiRequired()).toBe(true);
     const api = loader.loadNativeApi() as any;
     expect(api.options).toEqual({ cwd: process.cwd() });
+    // Compiler plugins get the TypeScript 6 the CLI depends on.
+    const forPlugins = loader.loadForPlugins();
+    expect(forPlugins.tsBinary.version).toBe(ts.version);
+    expect(forPlugins.redirectPath).toMatch(/typescript/);
+    // Unless an override forces that one to TypeScript 7 as well.
+    vi.spyOn(loader as any, 'resolveBundledTypeScript').mockReturnValue(
+      join(projectDir, 'node_modules/typescript/lib/version.cjs'),
+    );
+    expect(() => loader.loadForPlugins()).toThrow(
+      CLI_ERRORS.PLUGINS_CLASSIC_API_NOT_FOUND('7.1.0-dev.1'),
+    );
     // Features that still need the classic API get a dedicated message.
     expect(() => loader.load()).toThrow(
       CLI_ERRORS.CLASSIC_API_REQUIRED_ON_NATIVE_TYPESCRIPT('7.1.0-dev.1'),
@@ -272,6 +283,14 @@ describe('TypeScriptBinaryLoader (installed TypeScript detection)', () => {
     expect(loader.hasProgrammaticApi()).toBe(true);
     expect(loader.isNativeApiRequired()).toBe(false);
     expect(loader.load().version).toBe('6.0.3');
+    // ...while the `tsc` builder compiles with TypeScript 7 from
+    // "@typescript/native", and plugins keep the classic API.
+    expect(loader.usesNativeCompiler()).toBe(true);
+    expect(typeof loader.getNativeModule().API).toBe('function');
+    const forPlugins = loader.loadForPlugins();
+    expect(forPlugins.tsBinary.version).toBe('6.0.3');
+    // The plugins' own import finds it: nothing to redirect.
+    expect(forPlugins.redirectPath).toBeUndefined();
   });
 
   it('prefers the classic API when TypeScript 6 is installed', () => {
@@ -288,6 +307,7 @@ describe('TypeScriptBinaryLoader (installed TypeScript detection)', () => {
 
     expect(loader.hasProgrammaticApi()).toBe(true);
     expect(loader.isNativeApiRequired()).toBe(false);
+    expect(loader.usesNativeCompiler()).toBe(false);
     expect(loader.load().version).toBe('6.0.3');
   });
 });

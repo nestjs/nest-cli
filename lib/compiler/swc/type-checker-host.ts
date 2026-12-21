@@ -1,7 +1,14 @@
 import { red } from 'ansis';
 import ora from 'ora';
-import * as ts from 'typescript';
+import { resolve } from 'path';
+import type * as ts from 'typescript';
 import { TsConfigProvider } from '../helpers/tsconfig-provider.js';
+import {
+  checkAndEmit,
+  getConfiguredProgram,
+  reportDiagnostics,
+} from '../native/native-check.js';
+import { NativeWatchSession } from '../native/native-watch-session.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
 import {
   INITIALIZING_TYPE_CHECKER,
@@ -30,6 +37,10 @@ export class TypeCheckerHost {
       throw new Error(
         '"tsconfigPath" is required when "tsProgramRef" is not provided.',
       );
+    }
+    if (this.typescriptLoader.isNativeApiRequired()) {
+      this.runNative(tsconfigPath, options);
+      return;
     }
     const tsBinary = this.typescriptLoader.load();
 
@@ -64,6 +75,67 @@ export class TypeCheckerHost {
       spinner.fail();
       throw err;
     }
+  }
+
+  /**
+   * TypeScript 7 alone: type-checks through the native compiler. Callbacks
+   * get no program, since plugins (its only consumer) cannot run then; see
+   * `BaseCompiler.loadPlugins`.
+   */
+  private runNative(tsconfigPath: string, options: TypeCheckerHostRunOptions) {
+    const configPath = resolve(process.cwd(), tsconfigPath);
+    const onTypeCheck = () => options.onTypeCheck?.(undefined!);
+    const spinner = ora({
+      text: INITIALIZING_TYPE_CHECKER,
+      discardStdin: false,
+      isSilent: options.silent,
+    });
+    if (options.watch) {
+      if (!options.silent) {
+        console.log();
+      }
+      spinner.start();
+      const session = new NativeWatchSession(this.typescriptLoader, {
+        configPath,
+        checkOnly: true,
+        onSuccess: onTypeCheck,
+      });
+      // The first check runs synchronously and reports itself.
+      spinner.stop();
+      session.start();
+      return;
+    }
+    spinner.start();
+    let errorsCount = 0;
+    try {
+      const snapshot = this.typescriptLoader
+        .loadNativeApi()
+        .createSnapshot({ openProjects: [configPath] });
+      try {
+        const program = getConfiguredProgram(snapshot, configPath);
+        const result = checkAndEmit(this.typescriptLoader, program, false);
+        spinner.stop();
+        errorsCount = reportDiagnostics(
+          this.typescriptLoader,
+          program,
+          result,
+          false,
+        );
+      } finally {
+        snapshot.dispose();
+      }
+    } catch (err) {
+      spinner.fail();
+      throw err;
+    } finally {
+      this.typescriptLoader.closeNativeApi();
+    }
+    if (errorsCount > 0) {
+      spinner.fail();
+      throw new Error(`Found ${errorsCount} type error(s) during compilation.`);
+    }
+    spinner.succeed();
+    onTypeCheck();
   }
 
   private runInWatchMode(
@@ -127,7 +199,7 @@ export class TypeCheckerHost {
     const createProgram =
       tsBinary.createIncrementalProgram ?? tsBinary.createProgram;
 
-    let program = createProgram.call(ts, {
+    let program = createProgram.call(tsBinary, {
       rootNames: fileNames,
       projectReferences,
       options: tsOptions,
@@ -144,7 +216,7 @@ export class TypeCheckerHost {
         shouldRebuild !== false ||
         refreshed.fileNames.length !== fileNames.length
       ) {
-        program = createProgram.call(ts, {
+        program = createProgram.call(tsBinary, {
           rootNames: refreshed.fileNames,
           projectReferences: refreshed.projectReferences,
           options: refreshed.options,

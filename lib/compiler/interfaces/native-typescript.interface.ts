@@ -64,11 +64,64 @@ export interface NativeProgram extends NativeFormatDiagnosticsHost {
   getBindDiagnostics(): readonly NativeDiagnostic[];
   getSemanticDiagnostics(): readonly NativeDiagnostic[];
   getDeclarationDiagnostics(): readonly NativeDiagnostic[];
+  /** Syntax errors and the like found while reading the tsconfig itself. */
+  getConfigFileParsingDiagnostics(): readonly NativeDiagnostic[];
   emit(): NativeEmitResult;
+  /** Emits the program in memory, keyed by output path, without writing. */
+  emitToString(): NativeEmitOutput;
+  dispose(): void;
+}
+
+export interface NativeEmitOutput {
+  emitSkipped: boolean;
+  diagnostics: readonly NativeDiagnostic[];
+  outputFiles: ReadonlyMap<string, NativeEmitOutputFile>;
+}
+
+export interface NativeEmitOutputFile {
+  text: string;
+  /** The source the file was emitted from; absent for `.tsbuildinfo`. */
+  sourceFileName?: string;
+}
+
+/**
+ * Changes to files on disk since the snapshot was taken. The native compiler
+ * caches what it reads and only reloads a file once told it changed.
+ */
+export interface NativeFileNotifications {
+  changed?: string[];
+  created?: string[];
+  deleted?: string[];
+  invalidateAll?: boolean;
+}
+
+export interface NativeSnapshotUpdate {
+  openProjects?: string[];
+  fileNotifications?: NativeFileNotifications;
+  /** `true` rebuilds every dirty project; ids rebuild only those. */
+  ensurePrograms?: true | readonly string[];
+}
+
+export interface NativeProject {
+  readonly id: string;
+  /** Some file the program read has changed since the program was built. */
+  readonly dirty: boolean;
+}
+
+/**
+ * An immutable view of the compiler state. `update()` derives a new snapshot
+ * that reuses whatever the change did not affect; the old one stays valid
+ * until disposed.
+ */
+export interface NativeSnapshot {
+  getConfiguredProject(configFileName: string): NativeProject | undefined;
+  getProgram(projectId: string): NativeProgram | undefined;
+  update(params: NativeSnapshotUpdate): NativeSnapshot;
   dispose(): void;
 }
 
 export interface NativeApi extends NativeFormatDiagnosticsHost {
+  createSnapshot(params: NativeSnapshotUpdate): NativeSnapshot;
   parseConfigFile(file: string): NativeParsedCommandLine;
   createProgram(
     rootFiles: readonly string[],

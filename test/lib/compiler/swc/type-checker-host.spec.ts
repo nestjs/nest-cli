@@ -11,6 +11,7 @@ const spinnerMock = {
   start: vi.fn().mockReturnThis(),
   succeed: vi.fn().mockReturnThis(),
   fail: vi.fn().mockReturnThis(),
+  stop: vi.fn().mockReturnThis(),
 };
 
 vi.mock('ora', () => ({
@@ -73,6 +74,7 @@ describe('TypeCheckerHost', () => {
 
       const mockTypescriptLoader = {
         load: vi.fn().mockReturnValue(mockTsBinary),
+        isNativeApiRequired: vi.fn().mockReturnValue(false),
       };
 
       Object.defineProperty(typeCheckerHost, 'tsConfigProvider', {
@@ -381,6 +383,7 @@ describe('TypeCheckerHost', () => {
 
       const mockTypescriptLoader = {
         load: vi.fn().mockReturnValue(mockTsBinary),
+        isNativeApiRequired: vi.fn().mockReturnValue(false),
       };
 
       Object.defineProperty(typeCheckerHost, 'tsConfigProvider', {
@@ -648,6 +651,74 @@ describe('TypeCheckerHost', () => {
       expect(spinnerMock.start).toHaveBeenCalledTimes(1);
       expect(spinnerMock.fail).toHaveBeenCalledTimes(1);
       expect(spinnerMock.succeed).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('TypeScript 7 alone (native compiler)', () => {
+    let program: Record<string, any>;
+    let snapshot: Record<string, any>;
+    let loader: Record<string, any>;
+
+    const setup = (semantic: unknown[] = []) => {
+      program = {
+        getCompilerOptions: vi.fn(() => ({})),
+        emitToString: vi.fn(),
+        getGlobalDiagnostics: vi.fn(() => []),
+        getSyntacticDiagnostics: vi.fn(() => []),
+        getBindDiagnostics: vi.fn(() => []),
+        getSemanticDiagnostics: vi.fn(() => semantic),
+        getConfigFileParsingDiagnostics: vi.fn(() => []),
+      };
+      snapshot = {
+        getConfiguredProject: vi.fn(() => ({ id: 'p' })),
+        getProgram: vi.fn(() => program),
+        dispose: vi.fn(),
+      };
+      loader = {
+        isNativeApiRequired: vi.fn(() => true),
+        load: vi.fn(() => {
+          throw new Error('classic API used');
+        }),
+        loadNativeApi: vi.fn(() => ({ createSnapshot: () => snapshot })),
+        closeNativeApi: vi.fn(),
+        getNativeModule: vi.fn(() => ({
+          DiagnosticCategory: { Warning: 0, Error: 1 },
+          formatDiagnosticsWithColorAndContext: () => 'formatted',
+        })),
+      };
+      Object.defineProperty(typeCheckerHost, 'typescriptLoader', {
+        value: loader,
+        writable: true,
+      });
+    };
+
+    it('checks without emitting and calls back when clean', () => {
+      setup();
+      const onTypeCheck = vi.fn();
+
+      typeCheckerHost.run('tsconfig.json', { watch: false, onTypeCheck });
+
+      expect(program.emitToString).not.toHaveBeenCalled();
+      expect(onTypeCheck).toHaveBeenCalledTimes(1);
+      expect(spinnerMock.succeed).toHaveBeenCalled();
+      expect(snapshot.dispose).toHaveBeenCalled();
+      expect(loader.closeNativeApi).toHaveBeenCalled();
+    });
+
+    it('throws with the error count, after releasing the session', () => {
+      setup([{ code: 2322, category: 1 }]);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const onTypeCheck = vi.fn();
+
+      expect(() =>
+        typeCheckerHost.run('tsconfig.json', { watch: false, onTypeCheck }),
+      ).toThrow('Found 1 type error(s) during compilation.');
+      expect(errorSpy).toHaveBeenCalledWith('formatted');
+      expect(onTypeCheck).not.toHaveBeenCalled();
+      expect(spinnerMock.fail).toHaveBeenCalled();
+      expect(snapshot.dispose).toHaveBeenCalled();
+      expect(loader.closeNativeApi).toHaveBeenCalled();
+      errorSpy.mockRestore();
     });
   });
 });

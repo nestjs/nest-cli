@@ -9,6 +9,7 @@ import {
 } from 'vitest';
 import { PluginsLoader } from '../../../../lib/compiler/plugins/plugins-loader.js';
 import { RspackCompiler } from '../../../../lib/compiler/rspack-compiler.js';
+import { TypeScriptBinaryLoader } from '../../../../lib/compiler/typescript-loader.js';
 
 import { existsSync } from 'fs';
 import { resolve } from 'path';
@@ -604,6 +605,49 @@ describe('Rspack Compiler', () => {
         consoleSpy.mockRestore();
       },
     );
+
+    it('should type-check through the CLI on TypeScript 7 alone, where fork-ts-checker cannot run', async () => {
+      vi.mocked(existsSync).mockReturnValue(true);
+      vi.spyOn(
+        TypeScriptBinaryLoader.prototype,
+        'isNativeApiRequired',
+      ).mockReturnValue(true);
+      const runTypeCheckerSpy = vi
+        .spyOn(compiler as any, 'runTypeChecker')
+        .mockResolvedValue(undefined);
+      mockRun.mockImplementationOnce((cb) => {
+        cb(null, {
+          hasErrors: () => false,
+          toString: () => 'compiled successfully',
+        });
+      });
+      const consoleSpy = vi.spyOn(console, 'log').mockImplementation();
+      const defaultGet = vi
+        .mocked(getValueOrDefault)
+        .mockImplementation((_, propertyPath) =>
+          propertyPath === 'entryFile' ? 'main' : undefined,
+        );
+
+      await compiler.run(
+        makeConfiguration(),
+        'tsconfig.json',
+        undefined,
+        makeExtras(),
+      );
+
+      expect(runTypeCheckerSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        'tsconfig.json',
+        undefined,
+        { watch: false, typeCheck: true, silent: false },
+      );
+      expect(vi.mocked(rspackDefaultsFactory).mock.lastCall?.[9]).toBe(true);
+      defaultGet.mockReturnValue('');
+      consoleSpy.mockRestore();
+      vi.mocked(
+        TypeScriptBinaryLoader.prototype.isNativeApiRequired,
+      ).mockRestore();
+    });
 
     it('should invoke runTypeChecker in watch mode when typeCheck is enabled', () => {
       vi.mocked(existsSync).mockReturnValue(true);

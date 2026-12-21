@@ -8,20 +8,62 @@ import { TypeScriptBinaryLoader } from '../typescript-loader.js';
 
 const require = createRequire(import.meta.url);
 
-export function tsconfigPathsBeforeHookFactory(
-  compilerOptions: ts.CompilerOptions,
-) {
-  const tsBinary = new TypeScriptBinaryLoader().load();
-  const { paths = {} } = compilerOptions;
+/**
+ * Returns the relative specifier that replaces a "paths" alias imported from
+ * `fileName`, or `undefined` when `specifier` is not an alias (or names an
+ * installed package). `fileName` is the importing source file: outputs keep
+ * the layout of the sources, so the relative path holds for both.
+ */
+export type PathAliasResolver = (
+  fileName: string,
+  specifier: string,
+) => string | undefined;
+
+export interface PathAliasResolverOptions {
+  /** Node16/NodeNext resolution: specifiers must name the emitted file. */
+  esm: boolean;
+  /** `jsx: preserve`, where `.tsx` sources emit `.jsx`. */
+  jsxPreserve: boolean;
+}
+
+/**
+ * Shared by the classic transformer below and the native compiler, which
+ * cannot run transformers and rewrites the emitted text instead. Needs no
+ * compiler API, so it works with options from either compiler.
+ */
+export function createPathAliasResolver(
+  compilerOptions: Pick<ts.CompilerOptions, 'paths' | 'baseUrl'> & {
+    pathsBasePath?: unknown;
+  },
+  { esm, jsxPreserve }: PathAliasResolverOptions,
+): PathAliasResolver {
   const matcher = tsPaths.createMatchPath(
-    resolveBaseUrl(compilerOptions),
-    paths,
+    resolveBaseUrl(compilerOptions as ts.CompilerOptions),
+    compilerOptions.paths ?? {},
     ['main'],
   );
-  const esm = requiresExplicitImportExtensions(compilerOptions, tsBinary);
-  const extensions = sourceToOutputExtension(compilerOptions, tsBinary);
-  // Resolution is immutable within a build, and the hook runs per import.
+  const extensions = sourceToOutputExtension(jsxPreserve);
+  // Resolution is immutable within a build, and this runs per import.
   const emittedPaths = new Map<string, string>();
+  return (fileName, specifier) =>
+    getNotAliasedPath(
+      fileName,
+      matcher,
+      specifier,
+      esm,
+      extensions,
+      emittedPaths,
+    );
+}
+
+export function tsconfigPathsBeforeHookFactory(
+  compilerOptions: ts.CompilerOptions,
+  tsBinary: typeof ts = new TypeScriptBinaryLoader().load(),
+) {
+  const resolveAlias = createPathAliasResolver(compilerOptions, {
+    esm: requiresExplicitImportExtensions(compilerOptions, tsBinary),
+    jsxPreserve: compilerOptions.jsx === tsBinary.JsxEmit.Preserve,
+  });
 
   return (ctx: ts.TransformationContext): ts.Transformer<any> => {
     return (sf: ts.SourceFile) => {
@@ -36,14 +78,7 @@ export function tsconfigPathsBeforeHookFactory(
             if (!text) {
               return node;
             }
-            const result = getNotAliasedPath(
-              sf,
-              matcher,
-              text,
-              esm,
-              extensions,
-              emittedPaths,
-            );
+            const result = resolveAlias(sf.fileName, text);
             if (!result) {
               return node;
             }
@@ -87,14 +122,7 @@ export function tsconfigPathsBeforeHookFactory(
           node.arguments.length > 0 &&
           tsBinary.isStringLiteralLike(node.arguments[0])
         ) {
-          const result = getNotAliasedPath(
-            sf,
-            matcher,
-            node.arguments[0].text,
-            esm,
-            extensions,
-            emittedPaths,
-          );
+          const result = resolveAlias(sf.fileName, node.arguments[0].text);
           if (result) {
             return tsBinary.factory.updateCallExpression(
               node,
@@ -113,14 +141,7 @@ export function tsconfigPathsBeforeHookFactory(
           tsBinary.isLiteralTypeNode(node.argument) &&
           tsBinary.isStringLiteral(node.argument.literal)
         ) {
-          const result = getNotAliasedPath(
-            sf,
-            matcher,
-            node.argument.literal.text,
-            esm,
-            extensions,
-            emittedPaths,
-          );
+          const result = resolveAlias(sf.fileName, node.argument.literal.text);
           if (result) {
             const updatedNode = tsBinary.factory.updateImportTypeNode(
               node,
@@ -181,14 +202,10 @@ function getModuleSpecifierText(
 
 // The matcher strips the extension off the file it found, so the path it
 // returns cannot be used to tell which source file that was.
-function sourceToOutputExtension(
-  compilerOptions: ts.CompilerOptions,
-  tsBinary: typeof ts,
-): Record<string, string> {
+function sourceToOutputExtension(jsxPreserve: boolean): Record<string, string> {
   // `jsx: preserve` leaves the syntax in place and emits `.jsx`; every other
   // mode compiles it away.
-  const jsxOutput =
-    compilerOptions.jsx === tsBinary.JsxEmit.Preserve ? '.jsx' : '.js';
+  const jsxOutput = jsxPreserve ? '.jsx' : '.js';
   return {
     '.mts': '.mjs',
     '.cts': '.cjs',
@@ -263,7 +280,7 @@ function remember(
 }
 
 function getNotAliasedPath(
-  sf: ts.SourceFile,
+  fileName: string,
   matcher: tsPaths.MatchPath,
   text: string,
   esm = false,
@@ -293,7 +310,7 @@ function getNotAliasedPath(
   if (esm) {
     result = toEmittedPath(result, extensions, emittedPaths);
   }
-  const resolvedPath = posix.relative(dirname(sf.fileName), result) || './';
+  const resolvedPath = posix.relative(dirname(fileName), result) || './';
   // A path like `.generated/client` is a package name to Node
   return /^\.\.?(\/|$)/.test(resolvedPath) ? resolvedPath : './' + resolvedPath;
 }

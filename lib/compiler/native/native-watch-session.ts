@@ -1,0 +1,379 @@
+import { red } from 'ansis';
+import * as chokidar from 'chokidar';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { dirname, extname, resolve, sep } from 'path';
+import { ERROR_PREFIX } from '../../ui/index.js';
+import {
+  displayManualRestartTip,
+  listenForManualRestart,
+} from '../helpers/manual-restart.js';
+import {
+  NativeFileNotifications,
+  NativeSnapshot,
+  NativeSnapshotUpdate,
+} from '../interfaces/native-typescript.interface.js';
+import type { WatchRestartHooks } from '../interfaces/watch-restart-hooks.interface.js';
+import { TSC_LOG_ERROR_PREFIX } from '../swc/constants.js';
+import { TypeScriptBinaryLoader } from '../typescript-loader.js';
+import {
+  checkAndEmit,
+  getConfiguredProgram,
+  reportDiagnostics,
+} from './native-check.js';
+import type { PluginEmitter } from './plugin-emitter.js';
+
+export type FileChangeKind = 'changed' | 'created' | 'deleted';
+
+export interface NativeWatchFileWatcher {
+  close(): unknown;
+}
+
+export interface NativeWatchSessionOptions extends WatchRestartHooks {
+  /** Absolute path of the tsconfig to watch. */
+  configPath: string;
+  /** Emitted files live here; changes to them are not source changes. */
+  outDir?: string;
+  preserveWatchOutput?: boolean;
+  manualRestart?: boolean;
+  /**
+   * Type-check only (the `swc` and `rspack` builders): nothing is emitted,
+   * the screen is never cleared, and only errors are printed, the way the
+   * classic type checker does it. `onSuccess` then runs after every build
+   * without errors.
+   */
+  checkOnly?: boolean;
+  /** Emits instead of the native compiler when plugins are configured. */
+  pluginEmitter?: PluginEmitter;
+  /**
+   * Called after a build without errors that the app should (re)start for.
+   * See `restartPending`.
+   */
+  onSuccess?: () => void;
+}
+
+/** Files the compiler can read as sources, declarations or JSON modules. */
+const SOURCE_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.json',
+]);
+/** Outputs that change typings only and never what the app runs. */
+const DECLARATION_OUTPUT = /\.d\.[cm]?ts(\.map)?$/;
+/** Same delay `tsc --watch` waits for a burst of saves to settle. */
+const DEBOUNCE_MS = 250;
+
+/**
+ * Watch mode on the native TypeScript compiler (TypeScript 7.1+), which has
+ * no watch API: this watches the files itself and tells a long-lived API
+ * session what changed. The session keeps the compiler state as immutable
+ * snapshots; `snapshot.update()` with file notifications marks the programs
+ * that read a changed file as dirty, and `ensurePrograms` rebuilds them from
+ * the previous state.
+ *
+ * Differences from the classic watch compiler:
+ * - A change the program never read (a spec file excluded from the build,
+ *   an emitted file, `package.json`) leaves the project clean and triggers
+ *   no rebuild and no restart.
+ * - The program is emitted in memory and only files whose text changed are
+ *   written, so an edit to one file does not touch the rest of `outDir`.
+ *   The app restarts only when a runtime output (not a `.d.ts`) changed.
+ * - Outputs this session wrote for a source that was since deleted are
+ *   removed.
+ */
+export class NativeWatchSession {
+  private snapshot?: NativeSnapshot;
+  private fileWatcher?: NativeWatchFileWatcher;
+  private flushTimer?: NodeJS.Timeout;
+  private readonly pendingChanges = new Map<string, FileChangeKind>();
+  /** Every output this session produced, with the text it has on disk. */
+  private readonly writtenOutputs = new Map<string, string>();
+  /**
+   * The next build without errors must call `onSuccess` even if it writes
+   * nothing itself: runtime output changed since the last `onSuccess`, or a
+   * build with errors cancelled the restart that `onSuccess` scheduled.
+   * Starts `true`: the first clean build always starts the app.
+   */
+  private restartPending = true;
+  private closed = false;
+
+  constructor(
+    private readonly typescriptLoader: TypeScriptBinaryLoader,
+    private readonly options: NativeWatchSessionOptions,
+  ) {}
+
+  public start() {
+    const api = this.typescriptLoader.loadNativeApi();
+    process.once('exit', () => this.close());
+
+    this.reportStatus('Starting compilation in watch mode...', true);
+    this.snapshot = api.createSnapshot({
+      openProjects: [this.options.configPath],
+    });
+    try {
+      this.build();
+    } catch (err) {
+      this.reportFailure(err);
+    }
+
+    const { outDir } = this.options;
+    this.fileWatcher = this.createFileWatcher(
+      process.cwd(),
+      (path) => isIgnoredPath(path, outDir),
+      (kind, path) => this.onFileChange(kind, path),
+    );
+
+    if (this.options.manualRestart) {
+      this.listenForManualRestart();
+    }
+  }
+
+  /** Stops watching and releases the compiler session. Safe to call twice. */
+  public close() {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    clearTimeout(this.flushTimer);
+    void this.fileWatcher?.close();
+    try {
+      this.snapshot?.dispose();
+    } catch {
+      // The session may already be gone on exit.
+    }
+    this.typescriptLoader.closeNativeApi();
+  }
+
+  protected createFileWatcher(
+    root: string,
+    isIgnored: (path: string) => boolean,
+    onChange: (kind: FileChangeKind, path: string) => void,
+  ): NativeWatchFileWatcher {
+    return chokidar
+      .watch(root, { ignoreInitial: true, ignored: isIgnored })
+      .on('add', (path) => onChange('created', path))
+      .on('change', (path) => onChange('changed', path))
+      .on('unlink', (path) => onChange('deleted', path))
+      .on('error', (error) =>
+        console.error(`${ERROR_PREFIX} File watcher error: ${error}`),
+      );
+  }
+
+  private onFileChange(kind: FileChangeKind, path: string) {
+    if (this.closed || !SOURCE_EXTENSIONS.has(extname(path))) {
+      return;
+    }
+    const file = resolve(path);
+    const previous = this.pendingChanges.get(file);
+    if (previous === 'created' && kind === 'changed') {
+      // Still new to the compiler.
+    } else if (previous === 'deleted' && kind === 'created') {
+      this.pendingChanges.set(file, 'changed');
+    } else {
+      this.pendingChanges.set(file, kind);
+    }
+    clearTimeout(this.flushTimer);
+    this.flushTimer = setTimeout(() => this.flush(), DEBOUNCE_MS);
+  }
+
+  private flush() {
+    const fileNotifications = this.takePendingChanges();
+    try {
+      this.options.pluginEmitter?.invalidate(fileNotifications);
+      this.updateSnapshot({ fileNotifications });
+      const project = this.snapshot!.getConfiguredProject(
+        this.options.configPath,
+      );
+      if (project && !project.dirty) {
+        // Nothing the program read has changed.
+        return;
+      }
+      // Unlike the classic watch compiler, a rebuild that starts does not
+      // invalidate a restart `onSuccess` scheduled: outputs are written in the
+      // same tick the build finishes, so a delayed restart can never land on
+      // a half-written `outDir`. Cancelling here would lose that restart when
+      // this rebuild changes no runtime output and so calls no `onSuccess`.
+      this.reportStatus(
+        'File change detected. Starting incremental compilation...',
+        true,
+      );
+      this.updateSnapshot(
+        project
+          ? { ensurePrograms: [project.id] }
+          : { openProjects: [this.options.configPath] },
+      );
+      this.build();
+    } catch (err) {
+      this.reportFailure(err);
+    }
+  }
+
+  private listenForManualRestart() {
+    listenForManualRestart(() => {
+      this.options.onManualRestart?.();
+      this.restartPending = true;
+      try {
+        this.reportStatus('Starting compilation in watch mode...', true);
+        this.options.pluginEmitter?.invalidate();
+        this.updateSnapshot({
+          fileNotifications: { invalidateAll: true },
+          ensurePrograms: true,
+        });
+        this.build();
+      } catch (err) {
+        this.reportFailure(err);
+      }
+      this.listenForManualRestart();
+    });
+  }
+
+  /**
+   * Checks and emits the current program, writes the outputs whose text
+   * changed, and starts or restarts the app when the build is clean.
+   */
+  private build() {
+    if (this.options.manualRestart) {
+      displayManualRestartTip();
+    }
+    const program = getConfiguredProgram(
+      this.snapshot!,
+      this.options.configPath,
+    );
+    const result = checkAndEmit(
+      this.typescriptLoader,
+      program,
+      !this.options.checkOnly,
+      this.options.pluginEmitter,
+    );
+    const runtimeOutputChanged = result.outputs
+      ? this.writeOutputs(result.outputs)
+      : false;
+    const errorsCount = reportDiagnostics(
+      this.typescriptLoader,
+      program,
+      result,
+      false,
+    );
+    const status = `Found ${errorsCount} error${errorsCount === 1 ? '' : 's'}. Watching for file changes.`;
+    if (!this.options.checkOnly) {
+      this.reportStatus(status, false);
+    } else if (errorsCount > 0) {
+      console.error(TSC_LOG_ERROR_PREFIX, red(status));
+    }
+
+    if (runtimeOutputChanged || this.options.checkOnly) {
+      this.restartPending = true;
+    }
+    if (errorsCount > 0) {
+      this.invalidateBuild();
+      return;
+    }
+    if (this.restartPending) {
+      this.restartPending = false;
+      this.options.onSuccess?.();
+    }
+  }
+
+  /**
+   * Writes the outputs whose text changed and removes outputs this session
+   * wrote earlier that the program no longer produces. Returns whether
+   * anything the app runs (not a declaration) changed.
+   *
+   * Outputs are compared with the text this session last wrote, not re-read
+   * from disk (on a 1,500-file project re-reading took ~100 ms per save).
+   * The first build compares with disk, so restarting `nest start --watch`
+   * leaves unchanged files untouched. Like the classic watch compiler, an
+   * output deleted by hand is written again only once its source changes.
+   */
+  private writeOutputs(outputs: ReadonlyMap<string, string>): boolean {
+    let runtimeOutputChanged = false;
+    for (const [file, text] of outputs) {
+      const current = this.writtenOutputs.has(file)
+        ? this.writtenOutputs.get(file)
+        : readFileIfExists(file);
+      if (current === text) {
+        this.writtenOutputs.set(file, text);
+        continue;
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+      this.writtenOutputs.set(file, text);
+      runtimeOutputChanged ||= !DECLARATION_OUTPUT.test(file);
+    }
+    for (const file of this.writtenOutputs.keys()) {
+      if (outputs.has(file)) {
+        continue;
+      }
+      rmSync(file, { force: true });
+      this.writtenOutputs.delete(file);
+      runtimeOutputChanged ||= !DECLARATION_OUTPUT.test(file);
+    }
+    return runtimeOutputChanged;
+  }
+
+  private updateSnapshot(params: NativeSnapshotUpdate) {
+    const previous = this.snapshot!;
+    this.snapshot = previous.update(params);
+    previous.dispose();
+  }
+
+  private takePendingChanges(): NativeFileNotifications {
+    const notifications: Required<
+      Pick<NativeFileNotifications, 'changed' | 'created' | 'deleted'>
+    > = { changed: [], created: [], deleted: [] };
+    for (const [file, kind] of this.pendingChanges) {
+      notifications[kind].push(file);
+    }
+    this.pendingChanges.clear();
+    return notifications;
+  }
+
+  private reportStatus(message: string, startsCompilation: boolean) {
+    if (this.options.checkOnly) {
+      return;
+    }
+    if (
+      startsCompilation &&
+      !this.options.preserveWatchOutput &&
+      process.stdout.isTTY
+    ) {
+      console.clear();
+    }
+    console.log(`[${new Date().toLocaleTimeString()}] ${message}`);
+  }
+
+  /** Keeps watching: the next change gets another try. */
+  private reportFailure(err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error(`${ERROR_PREFIX} ${message}`);
+    this.invalidateBuild();
+  }
+
+  /**
+   * The output is not a clean build: a restart scheduled by an earlier
+   * `onSuccess` must not run. It was cancelled, not done, so the next clean
+   * build has to schedule it again.
+   */
+  private invalidateBuild() {
+    this.options.onBuildInvalidated?.();
+    this.restartPending = true;
+  }
+}
+
+function isIgnoredPath(path: string, outDir: string | undefined): boolean {
+  const absolute = resolve(path);
+  const segments = absolute.split(sep);
+  if (segments.includes('node_modules') || segments.includes('.git')) {
+    return true;
+  }
+  return !!outDir && (absolute === outDir || absolute.startsWith(outDir + sep));
+}
+
+function readFileIfExists(file: string): string | undefined {
+  return existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+}

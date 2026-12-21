@@ -3,6 +3,7 @@ import { join } from 'path';
 import * as ts from 'typescript';
 import { CLI_ERRORS } from '../../ui/index.js';
 import { ReadonlyVisitor } from '../interfaces/readonly-visitor.interface.js';
+import { withTypeScriptRedirect } from './typescript-redirect.js';
 
 const require = createRequire(import.meta.url);
 
@@ -35,16 +36,24 @@ export interface MultiNestCompilerPlugins {
 }
 
 export class PluginsLoader {
+  /**
+   * `typescriptPath` is the TypeScript the plugins should import when the one
+   * the project installed has no classic API.
+   */
   public load(
     plugins: PluginEntry[] = [],
     extras: { pathToSource?: string } = {},
+    typescriptPath?: string,
   ): MultiNestCompilerPlugins {
     const pluginNames = plugins.map((entry) =>
       typeof entry === 'object'
         ? (entry as PluginAndOptions).name
         : (entry as string),
     );
-    const pluginRefs = this.resolvePluginReferences(pluginNames);
+    const resolveReferences = () => this.resolvePluginReferences(pluginNames);
+    const pluginRefs = typescriptPath
+      ? withTypeScriptRedirect(typescriptPath, resolveReferences)
+      : resolveReferences();
     const multiCompilerPlugins: MultiNestCompilerPlugins = {
       afterHooks: [],
       afterDeclarationsHooks: [],

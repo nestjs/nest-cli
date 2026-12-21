@@ -16,7 +16,14 @@ const require = createRequire(import.meta.url);
  * those releases fall through to the "install 7.1" message. The surface is
  * still probed, not the version, so `npm:` aliases keep working.
  */
-const NATIVE_API_ENTRY_POINT = 'typescript/sync';
+const NATIVE_API_ENTRY_POINTS = [
+  'typescript/sync',
+  // TypeScript 7 next to TypeScript 6, the layout TypeScript 7 recommends
+  // for tools that still need the classic API:
+  // "typescript": "npm:@typescript/typescript6@^6",
+  // "@typescript/native": "npm:typescript@^7.1".
+  '@typescript/native/sync',
+];
 
 export class TypeScriptBinaryLoader {
   private tsBinary?: typeof ts;
@@ -57,35 +64,74 @@ export class TypeScriptBinaryLoader {
 
   /**
    * True when the installed TypeScript has no classic compiler API but does
-   * expose the native one, i.e. the CLI must compile through the native API.
+   * expose the native one: TypeScript 7 alone.
    */
   public isNativeApiRequired(): boolean {
     return !this.hasProgrammaticApi() && this.hasNativeApi();
   }
 
   /**
-   * Returns the `typescript/sync` module of the installed
-   * TypeScript, or `null` when it is absent or incomplete. Detection is a
-   * feature probe on purpose, so that `npm:` aliases and prereleases keep
-   * working. The result is memoized; a module that exists but fails to load
-   * is a broken installation and is reported as such.
+   * Whether the `tsc` builder compiles with the native compiler: TypeScript
+   * 7 alone, or TypeScript 7 next to TypeScript 6.
+   */
+  public usesNativeCompiler(): boolean {
+    return this.hasNativeApi();
+  }
+
+  /**
+   * Returns the classic compiler for compiler plugins: the installed one, or
+   * else the TypeScript 6 the CLI itself depends on. `redirectPath` is set in
+   * the latter case, where the plugins' own `typescript` import would find
+   * TypeScript 7.
+   */
+  public loadForPlugins(): { tsBinary: typeof ts; redirectPath?: string } {
+    if (this.hasProgrammaticApi()) {
+      return { tsBinary: this.load() };
+    }
+    const redirectPath = this.resolveBundledTypeScript();
+    const tsBinary = require(redirectPath);
+    if (!hasClassicApi(tsBinary)) {
+      throw new Error(
+        CLI_ERRORS.PLUGINS_CLASSIC_API_NOT_FOUND(tsBinary.version),
+      );
+    }
+    return { tsBinary, redirectPath };
+  }
+
+  /** The `typescript` dependency of the CLI, not the one of the project. */
+  protected resolveBundledTypeScript(): string {
+    return require.resolve('typescript');
+  }
+
+  /**
+   * Returns the native API module (`typescript/sync`, or
+   * `@typescript/native/sync` next to TypeScript 6), or `null` when it is
+   * absent or incomplete. Detection is a feature probe on purpose, so that
+   * `npm:` aliases and prereleases keep working. The result is memoized; a
+   * module that exists but fails to load is a broken installation and is
+   * reported as such.
    */
   public loadNativeModule(): NativeTypeScriptModule | null {
     if (this.nativeModule !== undefined) {
       return this.nativeModule;
     }
-    let entryPath: string;
-    try {
-      entryPath = require.resolve(NATIVE_API_ENTRY_POINT, {
-        paths: [process.cwd(), ...this.getModulePaths()],
-      });
-    } catch {
-      // Not exported by the installed package: TypeScript 6 or older.
-      this.nativeModule = null;
-      return this.nativeModule;
+    this.nativeModule = null;
+    for (const entryPoint of NATIVE_API_ENTRY_POINTS) {
+      let entryPath: string;
+      try {
+        entryPath = require.resolve(entryPoint, {
+          paths: [process.cwd(), ...this.getModulePaths()],
+        });
+      } catch {
+        // Not installed, or TypeScript 6 or older.
+        continue;
+      }
+      const candidate = require(entryPath) as Partial<NativeTypeScriptModule>;
+      if (isCompleteNativeModule(candidate)) {
+        this.nativeModule = candidate;
+        break;
+      }
     }
-    const candidate = require(entryPath) as Partial<NativeTypeScriptModule>;
-    this.nativeModule = isCompleteNativeModule(candidate) ? candidate : null;
     return this.nativeModule;
   }
 

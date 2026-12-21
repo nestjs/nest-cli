@@ -1,5 +1,11 @@
+import { mkdirSync, writeFileSync } from 'fs';
+import { dirname, resolve } from 'path';
 import { Configuration } from '../../configuration/index.js';
-import { NativeCompilerOptions } from '../interfaces/native-typescript.interface.js';
+import {
+  checkAndEmit,
+  getConfiguredProgram,
+  reportDiagnostics,
+} from './native-check.js';
 import { NativeCompilerBase } from './native-compiler-base.js';
 
 /**
@@ -19,26 +25,38 @@ export class NativeCompiler extends NativeCompilerBase {
     // by `TsConfigProvider` before this method runs, so it is closed on every
     // path, including the ones that throw before a program exists.
     try {
-      this.assertNoPluginsConfigured(configuration, appName);
+      const pluginEmitter = this.createPluginEmitter(
+        configuration,
+        tsConfigPath,
+        appName,
+      );
 
-      const {
-        options,
-        fileNames,
-        projectReferences,
-        configFileParsingDiagnostics,
-      } = this.tsConfigProvider.getByConfigFilename(tsConfigPath);
-      const compilerOptions = options as unknown as NativeCompilerOptions;
-      this.assertNoPathsConfigured(compilerOptions);
-
-      const api = this.typescriptLoader.loadNativeApi();
-      const program = api.createProgram(fileNames, compilerOptions, {
-        projectReferences: projectReferences as any,
-        configFileParsingDiagnostics,
-      });
+      // The session parses the tsconfig itself: options the classic parser
+      // produced (TypeScript 6 next to 7) must not reach the native compiler.
+      const configPath = resolve(process.cwd(), tsConfigPath);
+      const snapshot = this.typescriptLoader
+        .loadNativeApi()
+        .createSnapshot({ openProjects: [configPath] });
       try {
-        errorsCount = this.emitAndReport(program, compilerOptions);
+        const program = getConfiguredProgram(snapshot, configPath);
+        const result = checkAndEmit(
+          this.typescriptLoader,
+          program,
+          true,
+          pluginEmitter,
+        );
+        for (const [file, text] of result.outputs ?? []) {
+          mkdirSync(dirname(file), { recursive: true });
+          writeFileSync(file, text);
+        }
+        errorsCount = reportDiagnostics(
+          this.typescriptLoader,
+          program,
+          result,
+          true,
+        );
       } finally {
-        program.dispose();
+        snapshot.dispose();
       }
     } finally {
       this.typescriptLoader.closeNativeApi();

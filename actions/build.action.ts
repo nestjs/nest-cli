@@ -28,7 +28,7 @@ import {
   defaultWebpackConfigFilename,
 } from '../lib/configuration/defaults.js';
 import { FileSystemReader } from '../lib/readers/index.js';
-import { CLI_ERRORS, ERROR_PREFIX, INFO_PREFIX } from '../lib/ui/index.js';
+import { ERROR_PREFIX, INFO_PREFIX } from '../lib/ui/index.js';
 import { loadBuilderConfig } from '../lib/utils/load-builder-config.js';
 import type { RspackCompilerExtras } from '../lib/compiler/rspack-compiler.js';
 import type { WebpackCompilerExtras } from '../lib/compiler/webpack-compiler.js';
@@ -410,14 +410,16 @@ export class BuildAction extends AbstractAction {
     assetsManager: AssetsManager,
     watchRestartHooks: WatchRestartHooks = {},
   ) {
-    if (this.tsLoader.isNativeApiRequired()) {
+    if (this.tsLoader.usesNativeCompiler()) {
       return this.runNativeTsc(
         watchMode,
+        options,
         configuration,
         pathToTsconfig,
         appName,
         onSuccess,
         assetsManager,
+        watchRestartHooks,
       );
     }
     if (watchMode) {
@@ -468,14 +470,33 @@ export class BuildAction extends AbstractAction {
    */
   private async runNativeTsc(
     watchMode: boolean,
+    options: Record<string, any>,
     configuration: Required<Configuration>,
     pathToTsconfig: string,
     appName: string | undefined,
     onSuccess: (() => void) | undefined,
     assetsManager: AssetsManager,
+    watchRestartHooks: WatchRestartHooks,
   ) {
     if (watchMode) {
-      throw new Error(CLI_ERRORS.WATCH_UNSUPPORTED_ON_NATIVE_TYPESCRIPT());
+      const { NativeWatchCompiler } =
+        await import('../lib/compiler/native/native-watch-compiler.js');
+      const watchCompiler = new NativeWatchCompiler(
+        this.pluginsLoader,
+        this.tsConfigProvider,
+        this.tsLoader,
+      );
+      watchCompiler.run(
+        configuration,
+        pathToTsconfig,
+        appName,
+        {
+          preserveWatchOutput: options.preserveWatchOutput,
+          ...watchRestartHooks,
+        },
+        onSuccess,
+      );
+      return;
     }
     const { NativeCompiler } =
       await import('../lib/compiler/native/native-compiler.js');

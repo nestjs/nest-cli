@@ -1,7 +1,19 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import * as ts from 'typescript';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NativeCompiler } from '../../../../lib/compiler/native/native-compiler.js';
+import { PluginEmitter } from '../../../../lib/compiler/native/plugin-emitter.js';
 import { Configuration } from '../../../../lib/configuration/index.js';
-import { CLI_ERRORS } from '../../../../lib/ui/index.js';
+import { CLI_ERRORS, MESSAGES } from '../../../../lib/ui/index.js';
 
 const ERROR = 1;
 const WARNING = 0;
@@ -12,34 +24,58 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
     compilerOptions: { plugins: [] },
   } as unknown as Required<Configuration>;
 
+  let dir: string;
+  let outDir: string;
   let program: Record<string, any>;
+  let snapshot: Record<string, any>;
   let api: Record<string, any>;
   let nativeModule: Record<string, any>;
   let typescriptLoader: Record<string, any>;
-  let tsConfigProvider: Record<string, any>;
+  let pluginsLoader: { load: ReturnType<typeof vi.fn> };
   let exitSpy: ReturnType<typeof vi.spyOn>;
 
-  const buildCompiler = (
-    diagnostics: Partial<Record<string, unknown[]>> = {},
-    options: Record<string, unknown> = { outDir: 'dist' },
-  ) => {
+  const buildCompiler = ({
+    diagnostics = {},
+    options = {},
+    outputs,
+    emitSkipped = false,
+  }: {
+    diagnostics?: Partial<Record<string, unknown[]>>;
+    options?: Record<string, unknown>;
+    outputs?: Record<string, { text: string; sourceFileName?: string }>;
+    emitSkipped?: boolean;
+  } = {}) => {
+    const files = outputs ?? {
+      [join(outDir, 'main.js')]: {
+        text: 'console.log(1);',
+        sourceFileName: join(dir, 'src/main.ts'),
+      },
+    };
     program = {
-      emit: vi.fn(() => ({
-        emitSkipped: false,
+      getCompilerOptions: vi.fn(() => ({ outDir, ...options })),
+      emitToString: vi.fn(() => ({
+        emitSkipped,
         diagnostics: diagnostics.emit ?? [],
-        emittedFiles: ['/project/dist/main.js'],
+        outputFiles: new Map(emitSkipped ? [] : Object.entries(files)),
       })),
       getGlobalDiagnostics: vi.fn(() => diagnostics.global ?? []),
       getSyntacticDiagnostics: vi.fn(() => diagnostics.syntactic ?? []),
       getBindDiagnostics: vi.fn(() => diagnostics.bind ?? []),
       getSemanticDiagnostics: vi.fn(() => diagnostics.semantic ?? []),
       getDeclarationDiagnostics: vi.fn(() => diagnostics.declaration ?? []),
-      dispose: vi.fn(),
-      getCurrentDirectory: () => '/project',
+      getConfigFileParsingDiagnostics: vi.fn(
+        () => diagnostics.configParse ?? [],
+      ),
+      getCurrentDirectory: () => dir,
       getCanonicalFileName: (f: string) => f,
       getNewLine: () => '\n',
     };
-    api = { createProgram: vi.fn(() => program) };
+    snapshot = {
+      getConfiguredProject: vi.fn(() => ({ id: 'p', dirty: false })),
+      getProgram: vi.fn(() => program),
+      dispose: vi.fn(),
+    };
+    api = { createSnapshot: vi.fn(() => snapshot) };
     nativeModule = {
       API: vi.fn(),
       DiagnosticCategory: { Warning: WARNING, Error: ERROR },
@@ -49,34 +85,45 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
       getNativeModule: vi.fn(() => nativeModule),
       loadNativeApi: vi.fn(() => api),
       closeNativeApi: vi.fn(),
+      loadForPlugins: vi.fn(() => ({
+        tsBinary: ts,
+        redirectPath: '/cli/node_modules/typescript/lib/typescript.js',
+      })),
     };
-    tsConfigProvider = {
+    const tsConfigProvider = {
       getByConfigFilename: vi.fn(() => ({
-        options,
-        fileNames: ['/project/src/main.ts'],
-        projectReferences: undefined,
+        options: { outDir },
+        fileNames: [],
         exclude: [],
-        configFileParsingDiagnostics: diagnostics.config ?? [],
+        configFileParsingDiagnostics: [],
+      })),
+    };
+    pluginsLoader = {
+      load: vi.fn(() => ({
+        beforeHooks: [],
+        afterHooks: [],
+        afterDeclarationsHooks: [],
+        readonlyVisitors: [],
       })),
     };
     return new NativeCompiler(
-      { load: vi.fn() } as any,
+      pluginsLoader as any,
       tsConfigProvider as any,
       typescriptLoader as any,
     );
   };
 
-  const run = (compiler: NativeCompiler, onSuccess?: () => void) =>
-    compiler.run(
-      configuration,
-      'tsconfig.json',
-      undefined,
-      undefined,
-      onSuccess,
-    );
+  const run = (
+    compiler: NativeCompiler,
+    onSuccess?: () => void,
+    config = configuration,
+  ) => compiler.run(config, 'tsconfig.json', undefined, undefined, onSuccess);
 
   beforeEach(() => {
     vi.clearAllMocks();
+    dir = mkdtempSync(join(tmpdir(), 'nest-native-compiler-'));
+    outDir = join(dir, 'dist');
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
     exitSpy = vi
       .spyOn(process, 'exit')
       .mockImplementation((() => undefined) as never);
@@ -85,80 +132,53 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
-  it('creates a program from the tsconfig inputs and emits it', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('builds the program of the tsconfig, writes the outputs and closes the session', () => {
     const onSuccess = vi.fn();
-    const compiler = buildCompiler();
+    run(buildCompiler(), onSuccess);
 
-    compiler.run(
-      configuration,
-      'tsconfig.build.json',
-      undefined,
-      undefined,
-      onSuccess,
+    expect(api.createSnapshot).toHaveBeenCalledWith({
+      openProjects: [join(dir, 'tsconfig.json')],
+    });
+    expect(readFileSync(join(outDir, 'main.js'), 'utf8')).toBe(
+      'console.log(1);',
     );
-
-    expect(tsConfigProvider.getByConfigFilename).toHaveBeenCalledWith(
-      'tsconfig.build.json',
-    );
-    expect(api.createProgram).toHaveBeenCalledWith(
-      ['/project/src/main.ts'],
-      { outDir: 'dist' },
-      { projectReferences: undefined, configFileParsingDiagnostics: [] },
-    );
-    expect(program.emit).toHaveBeenCalledTimes(1);
-    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalled();
     expect(exitSpy).not.toHaveBeenCalled();
-  });
-
-  it('hands config parsing diagnostics to createProgram', () => {
-    const configError = {
-      code: 5025,
-      category: ERROR,
-      text: "Unknown compiler option 'targt'.",
-    };
-    run(buildCompiler({ config: [configError] }));
-
-    expect(api.createProgram).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ configFileParsingDiagnostics: [configError] }),
-    );
-  });
-
-  it('always disposes the program and closes the API session', () => {
-    run(buildCompiler());
-
-    expect(program.dispose).toHaveBeenCalledTimes(1);
+    expect(snapshot.dispose).toHaveBeenCalledTimes(1);
     expect(typescriptLoader.closeNativeApi).toHaveBeenCalledTimes(1);
   });
 
-  it('reports diagnostics from every phase plus emit and exits with 1', () => {
+  it('reports diagnostics from every phase plus emit, still writes, and exits with 1', () => {
+    const diagnostics = {
+      global: [{ code: 5025, category: ERROR }],
+      syntactic: [{ code: 1005, category: ERROR }],
+      bind: [{ code: 2300, category: ERROR }],
+      semantic: [{ code: 2322, category: ERROR }],
+      emit: [{ code: 5033, category: ERROR }],
+    };
     const onSuccess = vi.fn();
-    const compiler = buildCompiler({
-      global: [{ code: 5025, category: ERROR, text: 'config' }],
-      syntactic: [{ code: 1005, category: ERROR, text: 'syntax' }],
-      bind: [{ code: 2300, category: ERROR, text: 'bind' }],
-      semantic: [{ code: 2322, category: ERROR, text: 'type' }],
-      emit: [{ code: 5055, category: ERROR, text: 'emit' }],
-    });
-
-    run(compiler, onSuccess);
+    run(buildCompiler({ diagnostics }), onSuccess);
 
     expect(
       nativeModule.formatDiagnosticsWithColorAndContext,
     ).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        expect.objectContaining({ code: 5025 }),
-        expect.objectContaining({ code: 1005 }),
-        expect.objectContaining({ code: 2300 }),
-        expect.objectContaining({ code: 2322 }),
-        expect.objectContaining({ code: 5055 }),
-      ]),
+      [
+        ...diagnostics.global,
+        ...diagnostics.syntactic,
+        ...diagnostics.bind,
+        ...diagnostics.semantic,
+        ...diagnostics.emit,
+      ],
       program,
     );
-    expect(console.info).toHaveBeenCalledWith(
-      expect.stringContaining('Found 5 error(s).'),
-    );
+    // Like tsc: type errors do not prevent the emit.
+    expect(existsSync(join(outDir, 'main.js'))).toBe(true);
+    expect(console.info).toHaveBeenCalledWith('Found 5 error(s).\n');
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(onSuccess).not.toHaveBeenCalled();
   });
@@ -167,97 +187,224 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
     const onSuccess = vi.fn();
     run(
       buildCompiler({
-        semantic: [{ code: 6133, category: WARNING, text: 'unused' }],
+        diagnostics: { semantic: [{ code: 6133, category: WARNING }] },
       }),
       onSuccess,
     );
 
     expect(console.error).toHaveBeenCalledWith('formatted');
-    expect(console.info).not.toHaveBeenCalled();
     expect(exitSpy).not.toHaveBeenCalled();
-    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalled();
   });
 
   it('collects declaration diagnostics only when declarations are emitted', () => {
-    run(buildCompiler({}, { declaration: true }));
-    expect(program.getDeclarationDiagnostics).toHaveBeenCalledTimes(1);
+    run(buildCompiler());
+    expect(program.getDeclarationDiagnostics).not.toHaveBeenCalled();
 
-    const plain = buildCompiler({}, {});
-    const plainProgram = program;
-    run(plain);
-    expect(plainProgram.getSemanticDiagnostics).toHaveBeenCalledTimes(1);
-    expect(plainProgram.getDeclarationDiagnostics).not.toHaveBeenCalled();
+    run(buildCompiler({ options: { declaration: true } }));
+    expect(program.getDeclarationDiagnostics).toHaveBeenCalled();
   });
 
-  it('rejects compiler plugins with an actionable error before compiling', () => {
-    const compiler = buildCompiler();
-    const withPlugins = {
-      sourceRoot: 'src',
-      compilerOptions: {
-        plugins: ['@nestjs/swagger', { name: '@nestjs/graphql', options: {} }],
-      },
-    } as unknown as Required<Configuration>;
-
-    expect(() =>
-      compiler.run(withPlugins, 'tsconfig.json', undefined, undefined),
-    ).toThrow(
-      CLI_ERRORS.PLUGINS_UNSUPPORTED_ON_NATIVE_TYPESCRIPT([
-        '@nestjs/swagger',
-        '@nestjs/graphql',
-      ]),
+  it('does not emit when the tsconfig itself has errors', () => {
+    // The native compiler then builds the program without any of the
+    // configured options, so an emit would write next to the sources.
+    const syntaxError = { code: 1005, category: ERROR };
+    const onSuccess = vi.fn();
+    run(
+      buildCompiler({ diagnostics: { configParse: [syntaxError] } }),
+      onSuccess,
     );
-    expect(api.createProgram).not.toHaveBeenCalled();
-    expect(typescriptLoader.closeNativeApi).toHaveBeenCalledTimes(1);
+
+    expect(program.emitToString).not.toHaveBeenCalled();
+    expect(existsSync(outDir)).toBe(false);
+    expect(
+      nativeModule.formatDiagnosticsWithColorAndContext,
+    ).toHaveBeenCalledWith([syntaxError], program);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(onSuccess).not.toHaveBeenCalled();
   });
 
-  it('rejects "paths" aliases with an actionable error before compiling', () => {
-    const compiler = buildCompiler(
-      {},
-      { paths: { '@app/*': ['src/*'], '@lib': ['lib'] } },
+  it('writes nothing when the emit is skipped (noEmitOnError)', () => {
+    run(
+      buildCompiler({
+        diagnostics: { semantic: [{ code: 2322, category: ERROR }] },
+        emitSkipped: true,
+      }),
     );
 
-    expect(() => run(compiler)).toThrow(
-      CLI_ERRORS.PATHS_UNSUPPORTED_ON_NATIVE_TYPESCRIPT(['@app/*', '@lib']),
-    );
-    expect(api.createProgram).not.toHaveBeenCalled();
-    expect(typescriptLoader.closeNativeApi).toHaveBeenCalledTimes(1);
+    expect(existsSync(outDir)).toBe(false);
+    expect(exitSpy).toHaveBeenCalledWith(1);
   });
 
-  it('accepts an empty or absent "paths"', () => {
-    run(buildCompiler({}, { paths: {} }));
-    run(buildCompiler({}, {}));
-    expect(api.createProgram).toHaveBeenCalledTimes(1);
+  it('rewrites "paths" aliases in the emitted JavaScript and declarations', () => {
+    mkdirSync(join(dir, 'libs/common/src'), { recursive: true });
+    writeFileSync(join(dir, 'libs/common/src/index.ts'), 'export {};');
+    const source = join(dir, 'src/main.ts');
+    run(
+      buildCompiler({
+        options: {
+          // The shape the monorepo schematics write.
+          paths: { '@app/common': ['libs/common/src'] },
+          pathsBasePath: dir,
+        },
+        outputs: {
+          [join(outDir, 'src/main.js')]: {
+            text: 'const c = require("@app/common");\nconst x = require("@nestjs/core");',
+            sourceFileName: source,
+          },
+          [join(outDir, 'src/main.d.ts')]: {
+            text: 'export declare const c: typeof import("@app/common");',
+            sourceFileName: source,
+          },
+          [join(outDir, 'src/main.js.map')]: {
+            text: '{"sources":["@app/common"]}',
+            sourceFileName: source,
+          },
+        },
+      }),
+    );
+
+    expect(readFileSync(join(outDir, 'src/main.js'), 'utf8')).toBe(
+      'const c = require("../libs/common/src");\nconst x = require("@nestjs/core");',
+    );
+    expect(readFileSync(join(outDir, 'src/main.d.ts'), 'utf8')).toBe(
+      'export declare const c: typeof import("../libs/common/src");',
+    );
+    // Not a module: left alone.
+    expect(readFileSync(join(outDir, 'src/main.js.map'), 'utf8')).toBe(
+      '{"sources":["@app/common"]}',
+    );
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
-  it('closes the session when reading the tsconfig fails', () => {
-    const compiler = buildCompiler();
-    tsConfigProvider.getByConfigFilename.mockImplementation(() => {
-      throw new Error('missing tsconfig');
+  describe('compiler plugins', () => {
+    const withPlugins = (plugins: unknown[]) =>
+      ({
+        sourceRoot: 'src',
+        compilerOptions: { plugins },
+      }) as unknown as Required<Configuration>;
+
+    const emitted = {
+      outputs: new Map([['', '']]),
+      errors: undefined as { count: number; text: string } | undefined,
+    };
+    let emit: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      emitted.outputs = new Map([[join(outDir, 'main.js'), 'from TS 6']]);
+      emitted.errors = undefined;
+      emit = vi
+        .spyOn(PluginEmitter.prototype, 'emit')
+        .mockImplementation(() => emitted);
     });
 
-    expect(() => run(compiler)).toThrow('missing tsconfig');
-    expect(typescriptLoader.closeNativeApi).toHaveBeenCalledTimes(1);
+    it('checks with TypeScript 7 and emits with TypeScript 6', () => {
+      const onSuccess = vi.fn();
+      const compiler = buildCompiler();
+      run(compiler, onSuccess, withPlugins(['@nestjs/swagger']));
+
+      expect(pluginsLoader.load).toHaveBeenCalledWith(
+        ['@nestjs/swagger'],
+        { pathToSource: join(dir, 'src') },
+        '/cli/node_modules/typescript/lib/typescript.js',
+      );
+      expect(program.getSemanticDiagnostics).toHaveBeenCalled();
+      expect(program.emitToString).not.toHaveBeenCalled();
+      expect(readFileSync(join(outDir, 'main.js'), 'utf8')).toBe('from TS 6');
+      expect(onSuccess).toHaveBeenCalled();
+    });
+
+    it('does not touch TypeScript 6 without plugins', () => {
+      run(buildCompiler());
+
+      expect(typescriptLoader.loadForPlugins).not.toHaveBeenCalled();
+      expect(pluginsLoader.load).not.toHaveBeenCalled();
+      expect(emit).not.toHaveBeenCalled();
+      expect(program.emitToString).toHaveBeenCalled();
+    });
+
+    it('still emits on a type error, unless "noEmitOnError" is set', () => {
+      const diagnostics = { semantic: [{ code: 2322, category: ERROR }] };
+      const plugins = withPlugins(['@nestjs/swagger']);
+      run(
+        buildCompiler({ diagnostics, options: { noEmitOnError: true } }),
+        undefined,
+        plugins,
+      );
+      expect(emit).not.toHaveBeenCalled();
+      expect(existsSync(outDir)).toBe(false);
+
+      run(buildCompiler({ diagnostics }), undefined, plugins);
+      expect(existsSync(join(outDir, 'main.js'))).toBe(true);
+      expect(exitSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not emit when the tsconfig itself has errors', () => {
+      run(
+        buildCompiler({
+          diagnostics: { configParse: [{ code: 1005, category: ERROR }] },
+        }),
+        undefined,
+        withPlugins(['@nestjs/swagger']),
+      );
+
+      expect(emit).not.toHaveBeenCalled();
+    });
+
+    it('fails when only TypeScript 6 cannot compile the project', () => {
+      emitted.errors = { count: 2, text: 'TS6046' };
+      const onSuccess = vi.fn();
+      run(buildCompiler(), onSuccess, withPlugins(['@nestjs/swagger']));
+
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining(MESSAGES.PLUGIN_EMIT_FAILED),
+      );
+      expect(console.error).toHaveBeenCalledWith('TS6046');
+      expect(console.info).toHaveBeenCalledWith('Found 2 error(s).\n');
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(onSuccess).not.toHaveBeenCalled();
+    });
+
+    it('closes the session when a plugin fails to load', () => {
+      const compiler = buildCompiler();
+      pluginsLoader.load.mockImplementation(() => {
+        throw new Error('plugin failed to load');
+      });
+
+      expect(() =>
+        run(compiler, undefined, withPlugins(['@nestjs/swagger'])),
+      ).toThrow('plugin failed to load');
+      expect(typescriptLoader.closeNativeApi).toHaveBeenCalled();
+    });
   });
 
-  it('disposes the program and closes the session when emit throws', () => {
+  it('closes the session when opening the project throws', () => {
     const compiler = buildCompiler();
-    program.emit.mockImplementation(() => {
+    api.createSnapshot.mockImplementation(() => {
+      throw new Error('tsc server crashed');
+    });
+
+    expect(() => run(compiler)).toThrow('tsc server crashed');
+    expect(typescriptLoader.closeNativeApi).toHaveBeenCalled();
+  });
+
+  it('disposes the snapshot and closes the session when emit throws', () => {
+    const compiler = buildCompiler();
+    program.emitToString.mockImplementation(() => {
       throw new Error('emit failed');
     });
 
     expect(() => run(compiler)).toThrow('emit failed');
-    expect(program.dispose).toHaveBeenCalledTimes(1);
-    expect(typescriptLoader.closeNativeApi).toHaveBeenCalledTimes(1);
+    expect(snapshot.dispose).toHaveBeenCalled();
+    expect(typescriptLoader.closeNativeApi).toHaveBeenCalled();
   });
 
-  it('closes the session when createProgram throws', () => {
+  it('reports a missing project as a missing tsconfig', () => {
     const compiler = buildCompiler();
-    api.createProgram.mockImplementation(() => {
-      throw new Error('server crashed');
-    });
+    snapshot.getConfiguredProject.mockReturnValue(undefined);
 
-    expect(() => run(compiler)).toThrow('server crashed');
-    expect(typescriptLoader.closeNativeApi).toHaveBeenCalledTimes(1);
+    expect(() => run(compiler)).toThrow(
+      CLI_ERRORS.MISSING_TYPESCRIPT(join(dir, 'tsconfig.json')),
+    );
   });
 });

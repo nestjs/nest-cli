@@ -1,3 +1,6 @@
+const SIDE_BY_SIDE_TYPESCRIPT =
+  'keep TypeScript 6 as "typescript" and install TypeScript 7 next to it: "typescript": "npm:@typescript/typescript6@^6", "@typescript/native": "npm:typescript@^7.1".';
+
 export const CLI_ERRORS = {
   MISSING_TYPESCRIPT: (path: string) =>
     `Could not find TypeScript configuration file "${path}". Please, ensure that you are running this command in the appropriate directory (inside Nest workspace).`,
@@ -6,11 +9,11 @@ export const CLI_ERRORS = {
   UNSUPPORTED_TYPESCRIPT_VERSION: (version: string) =>
     `The installed TypeScript version (${version}) does not expose a programmatic compiler API that the Nest CLI can use. TypeScript 7.0 ships the "tsc" executable only; TypeScript 7.1+ exposes the native API ("typescript/sync") that the "tsc" builder supports. Please install TypeScript 7.1 or newer, or TypeScript 6 (e.g. "npm i -D typescript@^6").`,
   CLASSIC_API_REQUIRED_ON_NATIVE_TYPESCRIPT: (version: string) =>
-    `The installed TypeScript version (${version}) only exposes the native compiler API. The "tsc" builder supports it, but compiler plugins, "compilerOptions.paths", watch mode, the "swc" builder with "typeCheck", and the "webpack"/"rspack" builders still require the classic compiler API. Please use the "tsc" builder without those features, or install TypeScript 6 (e.g. "npm i -D typescript@^6").`,
+    `The installed TypeScript version (${version}) only exposes the native compiler API, which the "webpack" builder cannot use (ts-loader 9 needs the classic API). Use the "tsc", "swc" or "rspack" builder, or ${SIDE_BY_SIDE_TYPESCRIPT}`,
   PLUGINS_UNSUPPORTED_ON_NATIVE_TYPESCRIPT: (plugins: string[]) =>
-    `Compiler plugins (${plugins.map((name) => `"${name}"`).join(', ')}) run as TypeScript transformers, which the native TypeScript 7 compiler API does not expose yet. Remove "compilerOptions.plugins" from nest-cli.json, or install TypeScript 6 side-by-side ("typescript": "npm:@typescript/typescript6@^6") until plugin support lands.`,
-  PATHS_UNSUPPORTED_ON_NATIVE_TYPESCRIPT: (aliases: string[]) =>
-    `"compilerOptions.paths" aliases (${aliases.map((alias) => `"${alias}"`).join(', ')}) are rewritten by a TypeScript transformer, which the native TypeScript 7 compiler API does not expose yet; the emitted JavaScript would fail to resolve them at runtime. Remove "paths" from the tsconfig, or install TypeScript 6 side-by-side ("typescript": "npm:@typescript/typescript6@^6") until transformer support lands.`,
-  WATCH_UNSUPPORTED_ON_NATIVE_TYPESCRIPT: () =>
-    `Watch mode is not supported with the native TypeScript 7 compiler yet. Run "nest build" without "--watch", or install TypeScript 6 (e.g. "npm i -D typescript@^6") for watch mode.`,
+    `With TypeScript 7 alone, compiler plugins (${plugins.map((name) => `"${name}"`).join(', ')}) only work with the "tsc" builder. Use it, or ${SIDE_BY_SIDE_TYPESCRIPT}`,
+  PLUGINS_CLASSIC_API_NOT_FOUND: (version: string) =>
+    `Compiler plugins need TypeScript 6 or older, but both the project and "@nestjs/cli" resolve "typescript" to ${version}. Check that no "overrides" or "resolutions" force the version of "@nestjs/cli", or ${SIDE_BY_SIDE_TYPESCRIPT}`,
+  PLUGINS_REDIRECT_UNSUPPORTED: (nodeVersion: string) =>
+    `Compiler plugins next to TypeScript 7 alone need Node.js 22.15 or newer (current: ${nodeVersion}). Upgrade Node.js, or ${SIDE_BY_SIDE_TYPESCRIPT}`,
 };
