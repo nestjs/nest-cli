@@ -1,7 +1,9 @@
+import { join } from 'path';
 import * as ts from 'typescript';
 import { Configuration } from '../../configuration/index.js';
 import { ERROR_PREFIX } from '../../ui/index.js';
 import { BaseCompiler } from '../base-compiler.js';
+import { SERIALIZED_METADATA_FILENAME } from '../plugins/plugin-metadata-printer.js';
 import { PluginsLoader } from '../plugins/plugins-loader.js';
 import {
   FOUND_NO_ISSUES_GENERATING_METADATA,
@@ -27,7 +29,7 @@ class ForkedTypeChecker extends BaseCompiler {
     appName: string | undefined,
     extras: Pick<SwcCompilerExtras, 'typeCheck' | 'watch' | 'silent'>,
   ) {
-    const { readonlyVisitors } = this.loadPlugins(
+    let { readonlyVisitors } = this.loadPlugins(
       configuration,
       tsConfigPath,
       appName,
@@ -39,6 +41,52 @@ class ForkedTypeChecker extends BaseCompiler {
     );
 
     try {
+      let lastSources = new Set<ts.SourceFile>();
+      // Renaming or removing a class that the generated file refers to leaves
+      // errors in that file, so later checks fail until it is generated again.
+      const onTypeCheckError = (program: ts.Program) => {
+        const metadataFile = program.getSourceFile(
+          join(outputDir, SERIALIZED_METADATA_FILENAME),
+        );
+        if (
+          !metadataFile ||
+          program.getSemanticDiagnostics(metadataFile).length === 0
+        ) {
+          return;
+        }
+
+        // Trying again when only the generated file changed since the last
+        // attempt could rewrite it forever, so wait for another file to change.
+        const sources = program
+          .getSourceFiles()
+          .filter((file) => file !== metadataFile);
+        if (
+          sources.length === lastSources.size &&
+          sources.every((file) => lastSources.has(file))
+        ) {
+          return;
+        }
+        lastSources = new Set(sources);
+
+        // Visitors keep the classes they collected before, so start over.
+        const { readonlyVisitors: newVisitors } = this.loadPlugins(
+          configuration,
+          tsConfigPath,
+          appName,
+        );
+        try {
+          this.pluginMetadataGenerator.generate({
+            outputDir,
+            visitors: newVisitors,
+            tsProgramRef: program,
+          });
+          readonlyVisitors = newVisitors;
+        } catch (err) {
+          // Plugins can throw on code that is still being edited, such as a
+          // class without a name. Report it and retry on the next change.
+          console.error(ERROR_PREFIX, (err as Error).message);
+        }
+      };
       this.typeCheckerHost.run(tsConfigPath, {
         watch: extras.watch,
         silent: extras.silent,
@@ -67,6 +115,8 @@ class ForkedTypeChecker extends BaseCompiler {
             console.log(FOUND_NO_ISSUES_METADATA_GENERATION_SKIPPED);
           }
         },
+        onTypeCheckError:
+          readonlyVisitors.length > 0 ? onTypeCheckError : undefined,
       });
     } catch (err) {
       console.error(ERROR_PREFIX, (err as Error).message);
