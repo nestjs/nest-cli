@@ -1,4 +1,4 @@
-import * as ts from 'typescript';
+import type * as ts from 'typescript';
 import { Configuration } from '../configuration/index.js';
 import { BaseCompiler } from './base-compiler.js';
 import { TsConfigProvider } from './helpers/tsconfig-provider.js';
@@ -34,7 +34,7 @@ export class Compiler extends BaseCompiler {
 
     const createProgram =
       tsBinary.createIncrementalProgram || tsBinary.createProgram;
-    const program = createProgram.call(ts, {
+    const program = createProgram.call(tsBinary, {
       rootNames: fileNames,
       projectReferences,
       options,
