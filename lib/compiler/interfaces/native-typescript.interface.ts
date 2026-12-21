@@ -58,6 +58,8 @@ export interface NativeEmitResult {
 export interface NativeProgram extends NativeFormatDiagnosticsHost {
   getCompilerOptions(): NativeCompilerOptions;
   getSourceFileNames(): readonly string[];
+  /** The tsconfig and the files it extends. */
+  getConfigFileNames(): readonly string[];
   /** Union of the config file parsing and program (options) diagnostics. */
   getGlobalDiagnostics(): readonly NativeDiagnostic[];
   getSyntacticDiagnostics(): readonly NativeDiagnostic[];

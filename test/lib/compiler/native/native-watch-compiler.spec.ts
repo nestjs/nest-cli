@@ -51,6 +51,7 @@ function createFakeSession(outDir: string) {
   const program = {
     getCompilerOptions: () => state.options,
     getConfigFileParsingDiagnostics: () => state.configParse,
+    getConfigFileNames: (): string[] => [],
     getGlobalDiagnostics: () => [],
     getSyntacticDiagnostics: () => [],
     getBindDiagnostics: () => [],
@@ -257,10 +258,17 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
     emitMissedChange(file);
     settle();
 
-    expect(session.updates[0].fileNotifications).toEqual({
-      invalidateAll: true,
-      created: [file],
-    });
+    // Separate steps: "invalidateAll" overrides files named along with it.
+    expect(session.updates.slice(0, 2)).toEqual([
+      { fileNotifications: { invalidateAll: true } },
+      {
+        fileNotifications: {
+          changed: [join(dir, 'src/main.ts')],
+          created: [file],
+          deleted: [],
+        },
+      },
+    ]);
 
     emitChange('changed', file);
     settle();
@@ -269,6 +277,28 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
     ).toEqual({
       fileNotifications: { changed: [file], created: [], deleted: [] },
     });
+  });
+
+  it('reads everything again on a manual restart, the tsconfig included', () => {
+    const configFiles = [join(dir, 'tsconfig.json'), '/shared/base.json'];
+    session.program.getConfigFileNames = () => configFiles;
+    configuration.compilerOptions.manualRestart = true;
+    const onStdin = vi
+      .spyOn(process.stdin, 'on')
+      .mockImplementation(() => process.stdin);
+    try {
+      start();
+    } finally {
+      delete (configuration.compilerOptions as any).manualRestart;
+    }
+    (onStdin.mock.calls[0][1] as any)(Buffer.from('rs\n'));
+
+    expect(session.updates).toEqual([
+      { fileNotifications: { invalidateAll: true } },
+      { fileNotifications: { changed: configFiles } },
+      { ensurePrograms: true },
+    ]);
+    expect(onSuccess).toHaveBeenCalledTimes(2);
   });
 
   it('restarts the app only when a runtime output changed', () => {

@@ -185,7 +185,7 @@ export class NativeWatchSession {
     const fileNotifications = this.takePendingChanges();
     try {
       this.options.pluginEmitter?.invalidate(fileNotifications);
-      this.updateSnapshot({ fileNotifications });
+      this.notify(fileNotifications);
       const project = this.snapshot!.getConfiguredProject(
         this.options.configPath,
       );
@@ -220,10 +220,8 @@ export class NativeWatchSession {
       try {
         this.reportStatus('Starting compilation in watch mode...', true);
         this.options.pluginEmitter?.invalidate();
-        this.updateSnapshot({
-          fileNotifications: { invalidateAll: true },
-          ensurePrograms: true,
-        });
+        this.notify({ invalidateAll: true, changed: this.getConfigFiles() });
+        this.updateSnapshot({ ensurePrograms: true });
         this.build();
       } catch (err) {
         this.reportFailure(err);
@@ -323,13 +321,6 @@ export class NativeWatchSession {
   }
 
   private takePendingChanges(): NativeFileNotifications {
-    if (this.missedChanges.size > 0) {
-      // "invalidateAll" re-reads known files, but does not look for new ones.
-      const created = [...this.missedChanges];
-      this.missedChanges.clear();
-      this.pendingChanges.clear();
-      return { invalidateAll: true, created };
-    }
     const notifications: Required<
       Pick<NativeFileNotifications, 'changed' | 'created' | 'deleted'>
     > = { changed: [], created: [], deleted: [] };
@@ -337,7 +328,32 @@ export class NativeWatchSession {
       notifications[kind].push(file);
     }
     this.pendingChanges.clear();
-    return notifications;
+    if (this.missedChanges.size === 0) {
+      return notifications;
+    }
+    notifications.created.push(...this.missedChanges);
+    this.missedChanges.clear();
+    return { ...notifications, invalidateAll: true };
+  }
+
+  /**
+   * "invalidateAll" makes the compiler read source files again, but not the
+   * tsconfig, and it does not look for new files. It also overrides any file
+   * named together with it, so those have to follow separately.
+   */
+  private notify({ invalidateAll, ...files }: NativeFileNotifications) {
+    if (invalidateAll) {
+      this.updateSnapshot({ fileNotifications: { invalidateAll } });
+    }
+    this.updateSnapshot({ fileNotifications: files });
+  }
+
+  /** The tsconfig and every file it extends, wherever they are. */
+  private getConfigFiles(): string[] {
+    const { configPath } = this.options;
+    const project = this.snapshot!.getConfiguredProject(configPath);
+    const program = project && this.snapshot!.getProgram(project.id);
+    return program ? [...program.getConfigFileNames()] : [configPath];
   }
 
   private reportStatus(message: string, startsCompilation: boolean) {
