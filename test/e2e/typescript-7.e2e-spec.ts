@@ -31,7 +31,7 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     tmpDir = createTempDir('nest-e2e-ts7-');
     appPath = scaffoldAppWithDeps(tmpDir, 'ts7-app');
     try {
-      npmInstall(appPath, '--save-dev typescript@^7.1');
+      npmInstall(appPath, '--save-dev typescript@^7.1 @nestjs/swagger');
     } catch (error) {
       console.warn(
         `TypeScript 7 e2e skipped: typescript@^7.1 install failed: ${error}`,
@@ -99,7 +99,7 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     }
   });
 
-  it('rejects compiler plugins with an actionable error', (ctx) => {
+  it('runs compiler plugins through TypeScript 6 and still type-checks', (ctx) => {
     if (!supported) {
       return ctx.skip();
     }
@@ -111,11 +111,20 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
       plugins: ['@nestjs/swagger'],
     };
     writeFileContent(cliConfigPath, JSON.stringify(cliConfig, null, 2));
+    const dtoPath = path.join(appPath, 'src', 'cat.dto.ts');
+    writeFileContent(dtoPath, 'export class CatDto {\n  name: string;\n}\n');
     try {
+      runNest('build', appPath);
+      expect(
+        readFileContent(path.join(appPath, 'dist', 'cat.dto.js')),
+      ).toContain('_OPENAPI_METADATA_FACTORY');
+
+      writeFileContent(dtoPath, 'export const bad: number = "x";\n');
       const { exitCode, stderr } = runNestRaw('build', appPath);
-      expect(exitCode).not.toBe(0);
-      expect(stderr).toContain('Compiler plugins');
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain('TS2322');
     } finally {
+      fs.rmSync(dtoPath, { force: true });
       writeFileContent(cliConfigPath, original);
     }
   });
