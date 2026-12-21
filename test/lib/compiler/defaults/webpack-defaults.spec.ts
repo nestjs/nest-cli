@@ -280,6 +280,23 @@ describe('webpackDefaultsFactory', () => {
   });
 
   describe('error handling for missing peer dependencies', () => {
+    it('should recommend a ts-loader version compatible with the webpack compiler', () => {
+      requireFns.webpack.mockImplementation(() => {
+        throw moduleNotFoundError('webpack');
+      });
+
+      expect(() =>
+        webpackDefaultsFactory(
+          '/abs/src',
+          'src',
+          'main',
+          false,
+          'tsconfig.json',
+          emptyPlugins,
+        ),
+      ).toThrow(/npm install --save-dev .*\bts-loader@9\s/);
+    });
+
     it('should report the missing package name when webpack itself is not installed', () => {
       requireFns.webpack.mockImplementation(() => {
         throw moduleNotFoundError('webpack');
