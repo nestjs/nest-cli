@@ -258,6 +258,10 @@ describe('PluginEmitter (compiler plugins next to TypeScript 7)', () => {
       write('src/size.ts', 'export type Size = 1 | 2;\n');
       emitter.invalidate();
       expect(read(emitter, 'src/cat.js')).toContain('size:1|2');
+
+      write('src/size.ts', 'export type Size = 3 | 4;\n');
+      emitter.invalidate({ invalidateAll: true });
+      expect(read(emitter, 'src/cat.js')).toContain('size:3|4');
     });
   });
 

@@ -13,12 +13,17 @@ import { join } from 'path';
 import * as ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NativeWatchCompiler } from '../../../../lib/compiler/native/native-watch-compiler.js';
-import {
-  FileChangeKind,
-  NativeWatchSession,
-} from '../../../../lib/compiler/native/native-watch-session.js';
+import { NativeWatchSession } from '../../../../lib/compiler/native/native-watch-session.js';
 import { PluginEmitter } from '../../../../lib/compiler/native/plugin-emitter.js';
+import {
+  type FileChangeKind,
+  watchSources,
+} from '../../../../lib/compiler/native/source-watcher.js';
 import { Configuration } from '../../../../lib/configuration/index.js';
+
+vi.mock('../../../../lib/compiler/native/source-watcher.js', () => ({
+  watchSources: vi.fn(),
+}));
 
 const ERROR = 1;
 const WARNING = 0;
@@ -102,6 +107,7 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
   let session: ReturnType<typeof createFakeSession>;
   let typescriptLoader: Record<string, any>;
   let emitChange: (kind: FileChangeKind, path: string) => void;
+  let emitMissedChange: (path: string) => void;
   let watcherClose: ReturnType<typeof vi.fn>;
   let onSuccess: ReturnType<typeof vi.fn>;
   let onBuildInvalidated: ReturnType<typeof vi.fn>;
@@ -149,11 +155,9 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
       tsConfigProvider as any,
       typescriptLoader as any,
     );
-    vi.spyOn(
-      NativeWatchSession.prototype as any,
-      'createFileWatcher',
-    ).mockImplementation((_root: unknown, _ignored: unknown, onChange: any) => {
-      emitChange = onChange;
+    vi.mocked(watchSources).mockImplementation((options) => {
+      emitChange = options.onChange;
+      emitMissedChange = options.onMissedChange;
       return { close: watcherClose };
     });
     onSuccess = vi.fn();
@@ -243,6 +247,28 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
     });
     expect(session.updates[1]).toEqual({ ensurePrograms: ['project'] });
     expect(session.program.emitToString).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks everything after a save the watcher was too late to see', () => {
+    start();
+    const file = join(dir, 'src/new.ts');
+    emitMissedChange(join(dir, 'README.md'));
+    emitChange('changed', join(dir, 'src/main.ts'));
+    emitMissedChange(file);
+    settle();
+
+    expect(session.updates[0].fileNotifications).toEqual({
+      invalidateAll: true,
+      created: [file],
+    });
+
+    emitChange('changed', file);
+    settle();
+    expect(
+      session.updates.filter((update) => update.fileNotifications).at(-1),
+    ).toEqual({
+      fileNotifications: { changed: [file], created: [], deleted: [] },
+    });
   });
 
   it('restarts the app only when a runtime output changed', () => {

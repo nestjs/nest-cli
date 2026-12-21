@@ -1,5 +1,4 @@
 import { red } from 'ansis';
-import * as chokidar from 'chokidar';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { dirname, extname, resolve, sep } from 'path';
 import { ERROR_PREFIX } from '../../ui/index.js';
@@ -21,12 +20,11 @@ import {
   reportDiagnostics,
 } from './native-check.js';
 import type { PluginEmitter } from './plugin-emitter.js';
-
-export type FileChangeKind = 'changed' | 'created' | 'deleted';
-
-export interface NativeWatchFileWatcher {
-  close(): unknown;
-}
+import {
+  type FileChangeKind,
+  type SourceWatcher,
+  watchSources,
+} from './source-watcher.js';
 
 export interface NativeWatchSessionOptions extends WatchRestartHooks {
   /** Absolute path of the tsconfig to watch. */
@@ -88,9 +86,11 @@ const DEBOUNCE_MS = 250;
  */
 export class NativeWatchSession {
   private snapshot?: NativeSnapshot;
-  private fileWatcher?: NativeWatchFileWatcher;
+  private fileWatcher?: SourceWatcher;
   private flushTimer?: NodeJS.Timeout;
   private readonly pendingChanges = new Map<string, FileChangeKind>();
+  /** Files saved before the watcher was ready; others may be gone since. */
+  private readonly missedChanges = new Set<string>();
   /** Every output this session produced, with the text it has on disk. */
   private readonly writtenOutputs = new Map<string, string>();
   /**
@@ -111,6 +111,7 @@ export class NativeWatchSession {
     const api = this.typescriptLoader.loadNativeApi();
     process.once('exit', () => this.close());
 
+    const startedAt = Date.now();
     this.reportStatus('Starting compilation in watch mode...', true);
     this.snapshot = api.createSnapshot({
       openProjects: [this.options.configPath],
@@ -122,11 +123,13 @@ export class NativeWatchSession {
     }
 
     const { outDir } = this.options;
-    this.fileWatcher = this.createFileWatcher(
-      process.cwd(),
-      (path) => isIgnoredPath(path, outDir),
-      (kind, path) => this.onFileChange(kind, path),
-    );
+    this.fileWatcher = watchSources({
+      root: process.cwd(),
+      startedAt,
+      isIgnored: (path) => isIgnoredPath(path, outDir),
+      onChange: (kind, path) => this.onFileChange(kind, path),
+      onMissedChange: (path) => this.onMissedChange(path),
+    });
 
     if (this.options.manualRestart) {
       this.listenForManualRestart();
@@ -149,21 +152,6 @@ export class NativeWatchSession {
     this.typescriptLoader.closeNativeApi();
   }
 
-  protected createFileWatcher(
-    root: string,
-    isIgnored: (path: string) => boolean,
-    onChange: (kind: FileChangeKind, path: string) => void,
-  ): NativeWatchFileWatcher {
-    return chokidar
-      .watch(root, { ignoreInitial: true, ignored: isIgnored })
-      .on('add', (path) => onChange('created', path))
-      .on('change', (path) => onChange('changed', path))
-      .on('unlink', (path) => onChange('deleted', path))
-      .on('error', (error) =>
-        console.error(`${ERROR_PREFIX} File watcher error: ${error}`),
-      );
-  }
-
   private onFileChange(kind: FileChangeKind, path: string) {
     if (this.closed || !SOURCE_EXTENSIONS.has(extname(path))) {
       return;
@@ -177,6 +165,18 @@ export class NativeWatchSession {
     } else {
       this.pendingChanges.set(file, kind);
     }
+    this.scheduleFlush();
+  }
+
+  private onMissedChange(path: string) {
+    if (this.closed || !SOURCE_EXTENSIONS.has(extname(path))) {
+      return;
+    }
+    this.missedChanges.add(resolve(path));
+    this.scheduleFlush();
+  }
+
+  private scheduleFlush() {
     clearTimeout(this.flushTimer);
     this.flushTimer = setTimeout(() => this.flush(), DEBOUNCE_MS);
   }
@@ -323,6 +323,13 @@ export class NativeWatchSession {
   }
 
   private takePendingChanges(): NativeFileNotifications {
+    if (this.missedChanges.size > 0) {
+      // "invalidateAll" re-reads known files, but does not look for new ones.
+      const created = [...this.missedChanges];
+      this.missedChanges.clear();
+      this.pendingChanges.clear();
+      return { invalidateAll: true, created };
+    }
     const notifications: Required<
       Pick<NativeFileNotifications, 'changed' | 'created' | 'deleted'>
     > = { changed: [], created: [], deleted: [] };

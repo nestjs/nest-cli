@@ -51,7 +51,11 @@ export class PluginEmitter {
     const files = [...changed, ...createdOrDeleted];
     // A tsconfig (or one it extends, under any name) changes the options, a
     // package.json the module format of every file next to it.
-    if (!changes || files.some((file) => file.endsWith('.json'))) {
+    if (
+      !changes ||
+      changes.invalidateAll ||
+      files.some((file) => file.endsWith('.json'))
+    ) {
       this.builder = undefined;
       this.sourceFiles.clear();
       this.outputs.clear();
