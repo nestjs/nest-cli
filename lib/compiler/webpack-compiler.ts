@@ -6,6 +6,7 @@ import { INFO_PREFIX } from '../ui/index.js';
 import { isEsmProject } from '../utils/is-esm-project.js';
 import { AssetsManager } from './assets-manager.js';
 import { BaseCompiler } from './base-compiler.js';
+import { TypeScriptBinaryLoader } from './typescript-loader.js';
 import {
   WEBPACK_INSTALL_COMMAND,
   webpackDefaultsFactory,
@@ -73,6 +74,10 @@ export class WebpackCompiler extends BaseCompiler<WebpackCompilerExtras> {
         `Could not find TypeScript configuration file "${tsConfigPath!}".`,
       );
     }
+
+    // Throws with TypeScript 7 alone: ts-loader 9 needs the classic API and
+    // would crash inside webpack otherwise.
+    new TypeScriptBinaryLoader().load();
 
     const plugins = this.loadPlugins(configuration, tsConfigPath, appName);
     const pathToSource = this.getPathToSource(

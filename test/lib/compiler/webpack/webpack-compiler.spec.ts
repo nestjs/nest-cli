@@ -8,6 +8,7 @@ import {
   type Mock,
 } from 'vitest';
 import { PluginsLoader } from '../../../../lib/compiler/plugins/plugins-loader.js';
+import { TypeScriptBinaryLoader } from '../../../../lib/compiler/typescript-loader.js';
 import { WebpackCompiler } from '../../../../lib/compiler/webpack-compiler.js';
 
 import { existsSync } from 'fs';
@@ -135,6 +136,24 @@ describe('Webpack Compiler', () => {
       compilerOptions: {},
       generateOptions: {},
     }) as any;
+
+  it('should fail before webpack starts when only TypeScript 7 is installed', () => {
+    vi.spyOn(TypeScriptBinaryLoader.prototype, 'load').mockImplementation(
+      () => {
+        throw new Error('needs the classic API');
+      },
+    );
+
+    expect(() =>
+      compiler.run(
+        makeConfiguration(),
+        'tsconfig.json',
+        undefined,
+        makeExtras(),
+      ),
+    ).toThrow('needs the classic API');
+    expect(webpackDefaultsFactory).not.toHaveBeenCalled();
+  });
 
   describe('ESM project rejection', () => {
     it('should throw an error when the project is ESM', () => {

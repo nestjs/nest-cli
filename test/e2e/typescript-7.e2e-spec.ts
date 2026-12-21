@@ -99,6 +99,15 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     }
   });
 
+  it('rejects the webpack builder before ts-loader crashes', (ctx) => {
+    if (!supported) {
+      return ctx.skip();
+    }
+    const { exitCode, stderr } = runNestRaw('build --webpack', appPath);
+    expect(exitCode).toBe(1);
+    expect(stderr).toContain('which the "webpack" builder cannot use');
+  });
+
   it('runs compiler plugins through TypeScript 6 and still type-checks', (ctx) => {
     if (!supported) {
       return ctx.skip();
