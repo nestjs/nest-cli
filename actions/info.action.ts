@@ -1,4 +1,4 @@
-import { blue, bold, green, red, yellow } from 'ansis';
+import { blue, bold, gray, green, red, yellow } from 'ansis';
 import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import { platform, release } from 'os';
@@ -29,10 +29,12 @@ interface NestDependency {
   name: string;
   value: string;
   packageName: string;
+  installed?: string;
+  requested: string;
 }
 
 interface NestDependencyWarnings {
-  [key: string]: Array<NestDependency>;
+  [key: string]: Array<Pick<NestDependency, 'name' | 'packageName' | 'value'>>;
 }
 
 export class InfoAction extends AbstractAction {
@@ -49,8 +51,12 @@ export class InfoAction extends AbstractAction {
     '@nestjs/websockets',
   ];
 
-  public async handle() {
+  public async handle(context?: { json?: boolean }) {
     this.manager = await PackageManagerFactory.find();
+    if (context?.json) {
+      await this.displayJson();
+      return;
+    }
     this.displayBanner();
     await this.displaySystemInformation();
     await this.displayNestInformation();
@@ -95,16 +101,52 @@ export class InfoAction extends AbstractAction {
     }
   }
 
+  private async displayJson(): Promise<void> {
+    const packages: Record<
+      string,
+      { installed: string | null; requested: string }
+    > = {};
+    try {
+      const dependencies = this.collectNestDependencies(
+        this.readProjectPackageDependencies(),
+      );
+      dependencies.forEach(({ packageName, installed, requested }) => {
+        packages[packageName] = { installed: installed ?? null, requested };
+      });
+    } catch {}
+
+    const info = {
+      system: {
+        os: osName(platform(), release()) + ' ' + release(),
+        node: process.version,
+        packageManager: {
+          name: this.manager.name.toLowerCase(),
+          version: await this.readPackageManagerVersion(),
+        },
+      },
+      cli: { version: this.readCliVersion() },
+      packages,
+    };
+    console.info(JSON.stringify(info, null, 2));
+  }
+
+  private async readPackageManagerVersion(): Promise<string | null> {
+    try {
+      return await this.manager.version();
+    } catch {
+      return null;
+    }
+  }
+
   private displayCliVersion(): void {
     console.info(green`[Nest CLI]`);
-    console.info(
-      'Nest CLI Version :',
-      blue(
-        JSON.parse(readFileSync(join(__dirname, '../package.json')).toString())
-          .version,
-      ),
-      '\n',
-    );
+    console.info('Nest CLI Version :', blue(this.readCliVersion()), '\n');
+  }
+
+  private readCliVersion(): string {
+    return JSON.parse(
+      readFileSync(join(__dirname, '../package.json')).toString(),
+    ).version;
   }
 
   private readProjectPackageDependencies(): PackageJsonDependencies {
@@ -130,7 +172,11 @@ export class InfoAction extends AbstractAction {
       return;
     }
     nestDependencies.forEach((dependency) =>
-      console.info(dependency.name, blue(dependency.value)),
+      console.info(
+        dependency.name,
+        dependency.installed ? blue(dependency.installed) : red`not installed`,
+        gray(`(requested ${dependency.requested})`),
+      ),
     );
 
     this.displayWarningMessage(nestDependencies);
@@ -229,10 +275,13 @@ export class InfoAction extends AbstractAction {
     const nestDependencies: NestDependency[] = [];
     Object.keys(dependencies).forEach((key) => {
       if (key.startsWith('@nestjs/')) {
+        const installed = this.readInstalledVersion(key);
         nestDependencies.push({
           name: `${key.replace(/@nestjs\//, '').replace(/@.*/, '')} version`,
-          value: this.readInstalledVersion(key) ?? dependencies[key].version,
+          value: installed ?? dependencies[key].version,
           packageName: key,
+          installed,
+          requested: dependencies[key].version,
         });
       }
     });

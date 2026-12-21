@@ -1,3 +1,4 @@
+import { readFileSync } from 'fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { InfoAction } from '../../actions/info.action.js';
 
@@ -70,7 +71,64 @@ describe('InfoAction', () => {
     });
   });
 
+  describe('json', () => {
+    it('should print the details as JSON with installed and requested versions', async () => {
+      vi.mocked(readFileSync).mockReturnValue(
+        JSON.stringify({
+          version: '1.2.3',
+          dependencies: { '@nestjs/core': '^12.0.0', rxjs: '^7.8.0' },
+          devDependencies: { '@nestjs/testing': '^12.0.0' },
+        }),
+      );
+      vi.spyOn(infoAction as any, 'readInstalledVersion').mockImplementation(
+        (packageName) =>
+          packageName === '@nestjs/core' ? '12.7.4' : undefined,
+      );
+      const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+      await infoAction.handle({ json: true });
+
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
+      const info = JSON.parse(consoleSpy.mock.calls[0][0]);
+      expect(info.cli).toEqual({ version: '1.2.3' });
+      expect(info.system.packageManager).toEqual({
+        name: 'mockedpackagemanager',
+        version: '1.0.0',
+      });
+      expect(info.packages).toEqual({
+        '@nestjs/core': { installed: '12.7.4', requested: '^12.0.0' },
+        '@nestjs/testing': { installed: null, requested: '^12.0.0' },
+      });
+
+      consoleSpy.mockRestore();
+      vi.mocked(readFileSync).mockReturnValue('{"version": "1.2.3"}');
+    });
+  });
+
   describe('displayNestVersions', () => {
+    it('should print the installed version next to the requested one', () => {
+      vi.spyOn(infoAction as any, 'readInstalledVersion').mockImplementation(
+        (packageName) =>
+          packageName === '@nestjs/core' ? '12.7.4' : undefined,
+      );
+      const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+
+      (infoAction as any).displayNestVersions({
+        '@nestjs/core': { version: '^12.0.0' },
+        '@nestjs/testing': { version: '~12.1.0' },
+      });
+
+      const messages = consoleSpy.mock.calls.map((call) => call.join(' '));
+      expect(messages).toContain(
+        'core version    : 12.7.4 (requested ^12.0.0)',
+      );
+      expect(messages).toContain(
+        'testing version : not installed (requested ~12.1.0)',
+      );
+
+      consoleSpy.mockRestore();
+    });
+
     it('should print a clear note when no @nestjs/* deps are declared', () => {
       const consoleSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
 
