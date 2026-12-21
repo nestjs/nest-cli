@@ -481,6 +481,33 @@ describe('TypeCheckerHost', () => {
       consoleErrorSpy.mockRestore();
     });
 
+    it('should call onTypeCheckError with the program when "Found N errors" message is reported', () => {
+      const { mockProgram, getReportWatchStatusCallback } = setupWatchMocks();
+      const consoleErrorSpy = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+
+      const onTypeCheckError = vi.fn();
+      typeCheckerHost.run('tsconfig.json', {
+        watch: true,
+        onTypeCheckError,
+      });
+
+      getReportWatchStatusCallback()({
+        file: undefined,
+        start: undefined,
+        length: undefined,
+        messageText: 'Found 2 errors. Watching for file changes.',
+        category: ts.DiagnosticCategory.Message,
+        code: 0,
+      });
+
+      expect(onTypeCheckError).toHaveBeenCalledTimes(1);
+      expect(onTypeCheckError).toHaveBeenCalledWith(mockProgram);
+
+      consoleErrorSpy.mockRestore();
+    });
+
     it('should not log or call onTypeCheck for unrelated watch status messages', () => {
       const { getReportWatchStatusCallback } = setupWatchMocks();
       const consoleErrorSpy = vi
@@ -593,6 +620,37 @@ describe('TypeCheckerHost', () => {
       expect(onProgramInit).toHaveBeenCalledWith(mockProgram);
       expect(onTypeCheck).not.toHaveBeenCalled();
       expect(consoleErrorSpy).toHaveBeenCalledTimes(1);
+
+      consoleErrorSpy.mockRestore();
+    });
+
+    it('should not call onTypeCheckError when initial startup reports type errors', async () => {
+      const { mockTsBinary, getReportWatchStatusCallback } = setupWatchMocks();
+      const consoleErrorSpy = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      const originalCreateWatchProgram = mockTsBinary.createWatchProgram;
+      mockTsBinary.createWatchProgram = vi.fn((host: any) => {
+        getReportWatchStatusCallback()({
+          file: undefined,
+          start: undefined,
+          length: undefined,
+          messageText: 'Found 1 error. Watching for file changes.',
+          category: ts.DiagnosticCategory.Message,
+          code: 0,
+        });
+        return originalCreateWatchProgram(host);
+      });
+
+      const onTypeCheckError = vi.fn();
+      typeCheckerHost.run('tsconfig.json', {
+        watch: true,
+        onTypeCheckError,
+      });
+
+      await new Promise<void>((resolve) => process.nextTick(resolve));
+
+      expect(onTypeCheckError).not.toHaveBeenCalled();
 
       consoleErrorSpy.mockRestore();
     });

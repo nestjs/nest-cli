@@ -25,6 +25,28 @@ export function getBuilder(
   cmdOptions: Record<string, any>,
   appName: string | undefined,
 ): Exclude<Builder, string> {
+  const projectCompilerOptions = appName
+    ? configuration.projects?.[appName]?.compilerOptions
+    : undefined;
+  // A project builder takes precedence over inherited `webpack: true`.
+  const hasProjectBuilder =
+    projectCompilerOptions?.builder !== undefined &&
+    projectCompilerOptions.webpack === undefined;
+  if (
+    cmdOptions.webpack === true ||
+    (cmdOptions.builder === undefined &&
+      !hasProjectBuilder &&
+      getValueOrDefault<boolean>(
+        configuration,
+        'compilerOptions.webpack',
+        appName,
+        'webpack',
+        cmdOptions,
+      ))
+  ) {
+    return { type: 'webpack' };
+  }
+
   const builderValue = getValueOrDefault<unknown>(
     configuration,
     'compilerOptions.builder',

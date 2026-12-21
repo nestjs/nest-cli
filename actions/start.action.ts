@@ -3,8 +3,10 @@ import { ChildProcess, spawn, SpawnOptions } from 'child_process';
 import * as chokidar from 'chokidar';
 import * as fs from 'fs';
 import { constants } from 'os';
-import { join } from 'path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'path';
 import { StartCommandContext } from '../commands/index.js';
+import { getBuilder } from '../lib/compiler/helpers/get-builder.js';
+import { getEffectiveRootDir } from '../lib/compiler/helpers/get-effective-root-dir.js';
 import { getTscConfigPath } from '../lib/compiler/helpers/get-tsc-config.path.js';
 import { getValueOrDefault } from '../lib/compiler/helpers/get-value-or-default.js';
 import type { WatchRestartHooks } from '../lib/compiler/interfaces/watch-restart-hooks.interface.js';
@@ -65,9 +67,19 @@ export class StartAction extends BuildAction {
         defaultConfiguration.exec,
       );
 
-      const { options: tsOptions } =
+      const { options: tsOptions, fileNames } =
         this.tsConfigProvider.getByConfigFilename(pathToTsconfig);
       const outDir = tsOptions.outDir || defaultOutDir;
+      const tsRootDir =
+        getBuilder(configuration, context, appName).type === 'tsc'
+          ? getEffectiveRootDir(
+              tsOptions.rootDir ??
+                (tsOptions.composite
+                  ? dirname(resolve(pathToTsconfig))
+                  : undefined),
+              fileNames,
+            )
+          : undefined;
       const entryFile = getValueOrDefault(
         configuration,
         'entryFile',
@@ -117,6 +129,7 @@ export class StartAction extends BuildAction {
           envFile,
           watch: isWatchEnabled,
           restartDelay,
+          tsRootDir,
         },
       );
 
@@ -153,6 +166,7 @@ export class StartAction extends BuildAction {
       envFile?: string[];
       watch?: boolean;
       restartDelay?: number;
+      tsRootDir?: string;
     },
   ) {
     let childProcessRef: ChildProcess | undefined;
@@ -165,9 +179,12 @@ export class StartAction extends BuildAction {
       clearTimeout(pendingRestartTimer);
       pendingRestartTimer = undefined;
     };
-    const killChildProcess = (child: ChildProcess | undefined) => {
+    const killChildProcess = (
+      child: ChildProcess | undefined,
+      signal?: NodeJS.Signals,
+    ) => {
       if (child?.pid !== undefined) {
-        killProcessSync(child.pid);
+        killProcessSync(child.pid, signal);
       }
     };
 
@@ -183,7 +200,17 @@ export class StartAction extends BuildAction {
         // (onModuleDestroy, beforeApplicationShutdown, onApplicationShutdown)
         // can run to completion. The CLI parent will exit when the child
         // exits, see the child's exit handler below.
-        childProcessRef.kill(signal);
+        //
+        // Signal the whole tree, as Ctrl+C in a terminal does: with a shell,
+        // the child can be a `/bin/sh` that runs the app as its own child
+        // (dash on Debian and Ubuntu does), and the shell does not pass the
+        // signal on. treeKillSync force-kills on Windows, where Ctrl+C
+        // reaches every process attached to the console anyway.
+        if (process.platform === 'win32') {
+          childProcessRef.kill(signal);
+        } else {
+          killChildProcess(childProcessRef, signal);
+        }
       } else {
         process.exit();
       }
@@ -201,6 +228,7 @@ export class StartAction extends BuildAction {
         {
           shell: options.shell,
           envFile: options.envFile,
+          tsRootDir: options.tsRootDir,
         },
       );
       childProcessRef.on('exit', (code, signal) => {
@@ -327,12 +355,25 @@ export class StartAction extends BuildAction {
     options: {
       shell: boolean;
       envFile?: string[];
+      tsRootDir?: string;
     },
   ) {
-    let outputFilePath = join(outDirName, sourceRoot, entryFile);
-    if (!fs.existsSync(outputFilePath + '.js')) {
-      outputFilePath = join(outDirName, entryFile);
+    const sourceEntry = join(sourceRoot, entryFile);
+    const outputCandidates = [join(outDirName, sourceEntry)];
+    if (options.tsRootDir) {
+      const emittedEntry = relative(options.tsRootDir, resolve(sourceEntry));
+      if (
+        !isAbsolute(emittedEntry) &&
+        emittedEntry !== '..' &&
+        !emittedEntry.startsWith(`..${sep}`)
+      ) {
+        // Tried last: an earlier build may have left an entry file here.
+        outputCandidates.push(join(outDirName, emittedEntry));
+      }
     }
+    let outputFilePath =
+      outputCandidates.find((candidate) => fs.existsSync(`${candidate}.js`)) ??
+      join(outDirName, entryFile);
 
     let childProcessArgs: string[] = [];
     const argsStartIndex = process.argv.indexOf('--');
@@ -344,7 +385,13 @@ export class StartAction extends BuildAction {
       //   nest start -- '\'{"foo": "bar"}\''
       childProcessArgs = process.argv.slice(argsStartIndex + 1);
       if (options.shell) {
-        childProcessArgs = childProcessArgs.map((arg) => JSON.stringify(arg));
+        // POSIX double quotes preserve literal whitespace but still require
+        // escaping shell expansion characters, quotes and backslashes.
+        childProcessArgs = childProcessArgs.map((arg) =>
+          process.platform === 'win32'
+            ? JSON.stringify(arg)
+            : `"${arg.replace(/["\\$`]/g, '\\$&')}"`,
+        );
       }
     }
     if (options.shell && outputFilePath.indexOf(' ') >= 0) {

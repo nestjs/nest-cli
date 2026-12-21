@@ -20,6 +20,8 @@ export interface TypeCheckerHostRunOptions {
   watch?: boolean;
   silent?: boolean;
   onTypeCheck?: (program: ts.Program) => void;
+  /** Called in watch mode when a check after the initial one reports errors. */
+  onTypeCheckError?: (program: ts.Program) => void;
   onProgramInit?: (program: ts.Program) => boolean | void;
 }
 
@@ -157,6 +159,11 @@ export class TypeCheckerHost {
             TSC_LOG_ERROR_PREFIX,
             red(diagnostic.messageText.toString()),
           );
+          if (builderProgram) {
+            options.onTypeCheckError?.(
+              builderProgram.getProgram().getProgram(),
+            );
+          }
         }
         return;
       }
