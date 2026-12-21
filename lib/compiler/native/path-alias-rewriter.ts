@@ -21,6 +21,18 @@ const JSX_PRESERVE = 1;
 const MODULE_SPECIFIER =
   /(\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|\bimport\s+)(["'])([^"'\r\n]+)\2/g;
 
+/** Returns `undefined` when the program has no aliases. */
+export function createNativePathAliasResolver(
+  options: NativeCompilerOptions,
+): PathAliasResolver | undefined {
+  return Object.keys(options.paths ?? {}).length > 0
+    ? createPathAliasResolver(options, {
+        esm: usesNodeEsmResolution(options),
+        jsxPreserve: options.jsx === JSX_PRESERVE,
+      })
+    : undefined;
+}
+
 /**
  * Rewrites "paths" aliases in the outputs of the native compiler, which
  * accepts no transformers. Returns `undefined` when the program has no
@@ -29,14 +41,11 @@ const MODULE_SPECIFIER =
 export function createPathAliasRewriter(
   options: NativeCompilerOptions,
 ): ((text: string, sourceFileName: string) => string) | undefined {
-  const aliases = Object.keys(options.paths ?? {});
-  if (aliases.length === 0) {
+  const resolveAlias = createNativePathAliasResolver(options);
+  if (!resolveAlias) {
     return;
   }
-  const resolveAlias = createPathAliasResolver(options, {
-    esm: usesNodeEsmResolution(options),
-    jsxPreserve: options.jsx === JSX_PRESERVE,
-  });
+  const aliases = Object.keys(options.paths!);
   // Cheap pre-check: most outputs import no alias at all.
   const prefixes = aliases.map((alias) => alias.replace(/\*.*$/, ''));
   return (text, sourceFileName) =>

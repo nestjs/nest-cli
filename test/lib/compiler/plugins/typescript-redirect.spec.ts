@@ -79,6 +79,33 @@ describe('withTypeScriptRedirect', () => {
     },
   );
 
+  describe.runIf(supported)('with an object instead of a package', () => {
+    const load = (name: string, code: string) => {
+      install(name, {
+        'package.json': `{ "name": "${name}", "type": "module", "main": "index.js" }`,
+        'index.js': code,
+      });
+      return new PluginsLoader().load([name], {}, { factory: 1, isNode: 2 });
+    };
+
+    it('gives plugins its members as exports', () => {
+      const { beforeHooks } = load(
+        'object-plugin',
+        "import * as ts from 'typescript';\nimport { factory } from 'typescript';\nexport const before = () => [factory, ts.isNode];",
+      );
+      expect(beforeHooks[0]()).toEqual([1, 2]);
+    });
+
+    it('rejects a plugin that uses a member it does not have', () => {
+      expect(() =>
+        load(
+          'newer-plugin',
+          "import * as ts from 'typescript';\nexport const before = () => { try { ts.isNewNode() } catch {} };",
+        ),
+      ).toThrow('"isNewNode"');
+    });
+  });
+
   it('leaves the resolution alone without a TypeScript to redirect to', () => {
     const { beforeHooks } = new PluginsLoader().load(['cjs-plugin']);
 

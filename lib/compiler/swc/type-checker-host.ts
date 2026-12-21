@@ -115,7 +115,12 @@ export class TypeCheckerHost {
         .createSnapshot({ openProjects: [configPath] });
       try {
         const program = getConfiguredProgram(snapshot, configPath);
-        const result = checkAndEmit(this.typescriptLoader, program, false);
+        const result = checkAndEmit(
+          this.typescriptLoader,
+          snapshot,
+          configPath,
+          false,
+        );
         spinner.stop();
         errorsCount = reportDiagnostics(
           this.typescriptLoader,

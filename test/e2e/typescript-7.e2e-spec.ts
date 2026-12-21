@@ -108,7 +108,7 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     expect(stderr).toContain('which the "webpack" builder cannot use');
   });
 
-  it('runs compiler plugins through TypeScript 6 and still type-checks', (ctx) => {
+  it('runs compiler plugins and still type-checks', (ctx) => {
     if (!supported) {
       return ctx.skip();
     }

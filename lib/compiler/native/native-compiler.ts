@@ -41,7 +41,8 @@ export class NativeCompiler extends NativeCompilerBase {
         const program = getConfiguredProgram(snapshot, configPath);
         const result = checkAndEmit(
           this.typescriptLoader,
-          program,
+          snapshot,
+          configPath,
           true,
           pluginEmitter,
         );

@@ -71,6 +71,14 @@ export interface NativeProgram extends NativeFormatDiagnosticsHost {
   emit(): NativeEmitResult;
   /** Emits the program in memory, keyed by output path, without writing. */
   emitToString(): NativeEmitOutput;
+  /** JavaScript or declarations of single files, whatever the options say. */
+  getJavaScriptEmit(files: readonly string[]): NativeEmitOutput;
+  getDeclarationEmit(files: readonly string[]): NativeEmitOutput;
+  getSourceFile(file: string): { imports: readonly unknown[] } | undefined;
+  getResolvedModuleFromModuleSpecifier(
+    specifier: unknown,
+    file: string,
+  ): { resolvedFileName: string } | undefined;
   dispose(): void;
 }
 
@@ -102,6 +110,8 @@ export interface NativeSnapshotUpdate {
   fileNotifications?: NativeFileNotifications;
   /** `true` rebuilds every dirty project; ids rebuild only those. */
   ensurePrograms?: true | readonly string[];
+  /** Files to read from memory, see `createFileSystemLayer`. */
+  fileSystem?: unknown;
 }
 
 export interface NativeProject {

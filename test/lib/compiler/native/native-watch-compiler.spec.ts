@@ -514,7 +514,7 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
       .mockReturnValueOnce({ outputs: new Map([[main, 'v1']]) })
       .mockReturnValueOnce({ outputs: new Map([[main, 'v2']]) });
     const invalidate = vi.spyOn(PluginEmitter.prototype, 'invalidate');
-    configuration.compilerOptions.plugins = ['@nestjs/swagger'];
+    configuration.compilerOptions.plugins = ['other-plugin'];
     try {
       start();
     } finally {

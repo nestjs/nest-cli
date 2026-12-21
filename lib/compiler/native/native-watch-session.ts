@@ -19,6 +19,7 @@ import {
   getConfiguredProgram,
   reportDiagnostics,
 } from './native-check.js';
+import type { NativePluginEmitter } from './native-plugin-emitter.js';
 import type { PluginEmitter } from './plugin-emitter.js';
 import {
   type FileChangeKind,
@@ -41,7 +42,7 @@ export interface NativeWatchSessionOptions extends WatchRestartHooks {
    */
   checkOnly?: boolean;
   /** Emits instead of the native compiler when plugins are configured. */
-  pluginEmitter?: PluginEmitter;
+  pluginEmitter?: PluginEmitter | NativePluginEmitter;
   /**
    * Called after a build without errors that the app should (re)start for.
    * See `restartPending`.
@@ -244,7 +245,8 @@ export class NativeWatchSession {
     );
     const result = checkAndEmit(
       this.typescriptLoader,
-      program,
+      this.snapshot!,
+      this.options.configPath,
       !this.options.checkOnly,
       this.options.pluginEmitter,
     );

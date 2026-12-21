@@ -7,6 +7,7 @@ import {
 } from '../interfaces/native-typescript.interface.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
 import { createPathAliasRewriter } from './path-alias-rewriter.js';
+import { NativePluginEmitter } from './native-plugin-emitter.js';
 import type { PluginEmitter, PluginEmitResult } from './plugin-emitter.js';
 
 /**
@@ -49,15 +50,17 @@ export function getConfiguredProgram(
 
 /**
  * Collects every diagnostic the classic `getPreEmitDiagnostics` would and,
- * unless `emit` is false, emits the program in memory: through `pluginEmitter`
- * when compiler plugins are configured, natively otherwise.
+ * unless `emit` is false, emits the program in memory. `pluginEmitter` is set
+ * when compiler plugins are configured.
  */
 export function checkAndEmit(
   typescriptLoader: TypeScriptBinaryLoader,
-  program: NativeProgram,
+  snapshot: NativeSnapshot,
+  configPath: string,
   emit: boolean,
-  pluginEmitter?: PluginEmitter,
+  pluginEmitter?: PluginEmitter | NativePluginEmitter,
 ): NativeCheckResult {
+  const program = getConfiguredProgram(snapshot, configPath);
   const configErrors = getConfigErrors(typescriptLoader, program);
   if (configErrors.length > 0) {
     // See `getConfigErrors`: emitting now would write next to the sources.
@@ -68,7 +71,7 @@ export function checkAndEmit(
   if (!emit || options.noEmit) {
     return { diagnostics };
   }
-  if (pluginEmitter) {
+  if (pluginEmitter && !(pluginEmitter instanceof NativePluginEmitter)) {
     const hasErrors = countErrors(typescriptLoader, diagnostics) > 0;
     if (hasErrors && options.noEmitOnError) {
       return { diagnostics };
@@ -81,9 +84,11 @@ export function checkAndEmit(
   if (output.emitSkipped) {
     return { diagnostics };
   }
+  const outputFiles =
+    pluginEmitter?.emit(snapshot, output.outputFiles) ?? output.outputFiles;
   const rewriteAliases = createPathAliasRewriter(options);
   const outputs = new Map<string, string>();
-  for (const [file, { text, sourceFileName }] of output.outputFiles) {
+  for (const [file, { text, sourceFileName }] of outputFiles) {
     outputs.set(
       file,
       rewriteAliases && sourceFileName && CODE_OUTPUT.test(file)
