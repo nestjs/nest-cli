@@ -354,7 +354,8 @@ export class StartAction extends BuildAction {
         emittedEntry !== '..' &&
         !emittedEntry.startsWith(`..${sep}`)
       ) {
-        outputCandidates.unshift(join(outDirName, emittedEntry));
+        // Tried last: an earlier build may have left an entry file here.
+        outputCandidates.push(join(outDirName, emittedEntry));
       }
     }
     let outputFilePath =
