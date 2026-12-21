@@ -294,6 +294,25 @@ describe('StartAction', () => {
   });
 
   describe('createOnSuccessHook - signal handling', () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(
+      process,
+      'platform',
+    )!;
+    const setPlatform = (platform: NodeJS.Platform) =>
+      Object.defineProperty(process, 'platform', {
+        value: platform,
+        configurable: true,
+      });
+
+    beforeEach(() => {
+      setPlatform('linux');
+      vi.mocked(treeKillSync).mockClear();
+    });
+
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', originalPlatform);
+    });
+
     it('should register SIGINT and SIGTERM handlers', () => {
       (startAction as any).createOnSuccessHook(
         'main',
@@ -310,7 +329,7 @@ describe('StartAction', () => {
       expect(registeredHandlers['SIGTERM'].length).toBeGreaterThanOrEqual(1);
     });
 
-    it('should forward SIGINT to the child process', () => {
+    it('should forward SIGINT to the child process tree', () => {
       const mockChild = createMockChild();
       vi.mocked(spawn).mockReturnValue(mockChild);
 
@@ -329,10 +348,11 @@ describe('StartAction', () => {
         registeredHandlers['SIGINT'][registeredHandlers['SIGINT'].length - 1];
       sigintHandler('SIGINT');
 
-      expect(mockChild.kill).toHaveBeenCalledWith('SIGINT');
+      expect(treeKillSync).toHaveBeenCalledWith(12345, 'SIGINT');
+      expect(mockChild.kill).not.toHaveBeenCalled();
     });
 
-    it('should forward SIGTERM to the child process', () => {
+    it('should forward SIGTERM to the child process tree', () => {
       const mockChild = createMockChild();
       vi.mocked(spawn).mockReturnValue(mockChild);
 
@@ -342,7 +362,31 @@ describe('StartAction', () => {
         false,
         'dist',
         'node',
-        { shell: false },
+        { shell: true },
+      );
+
+      onSuccess();
+
+      const sigtermHandler =
+        registeredHandlers['SIGTERM'][registeredHandlers['SIGTERM'].length - 1];
+      sigtermHandler('SIGTERM');
+
+      expect(treeKillSync).toHaveBeenCalledWith(12345, 'SIGTERM');
+      expect(mockChild.kill).not.toHaveBeenCalled();
+    });
+
+    it('should forward a signal to the child process only on Windows', () => {
+      setPlatform('win32');
+      const mockChild = createMockChild();
+      vi.mocked(spawn).mockReturnValue(mockChild);
+
+      const onSuccess = (startAction as any).createOnSuccessHook(
+        'main',
+        'src',
+        false,
+        'dist',
+        'node',
+        { shell: true },
       );
 
       onSuccess();
@@ -352,6 +396,7 @@ describe('StartAction', () => {
       sigtermHandler('SIGTERM');
 
       expect(mockChild.kill).toHaveBeenCalledWith('SIGTERM');
+      expect(treeKillSync).not.toHaveBeenCalled();
     });
 
     it('should call process.exit when no child process is running on signal', () => {
@@ -481,6 +526,7 @@ describe('StartAction', () => {
       const sigintHandler =
         registeredHandlers['SIGINT'][registeredHandlers['SIGINT'].length - 1];
       sigintHandler('SIGINT');
+      vi.mocked(treeKillSync).mockClear();
 
       // A rebuild completing while the child is shutting down must be ignored.
       onSuccess();
@@ -876,6 +922,7 @@ describe('StartAction', () => {
       const sigintHandler =
         registeredHandlers['SIGINT'][registeredHandlers['SIGINT'].length - 1];
       sigintHandler('SIGINT');
+      vi.mocked(treeKillSync).mockClear();
       vi.runAllTimers();
 
       expect(treeKillSync).not.toHaveBeenCalled();
