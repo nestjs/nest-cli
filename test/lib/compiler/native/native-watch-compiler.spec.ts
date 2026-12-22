@@ -12,6 +12,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import * as ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NativePluginEmitter } from '../../../../lib/compiler/native/native-plugin-emitter.js';
 import { NativeWatchCompiler } from '../../../../lib/compiler/native/native-watch-compiler.js';
 import { NativeWatchSession } from '../../../../lib/compiler/native/native-watch-session.js';
 import { PluginEmitter } from '../../../../lib/compiler/native/plugin-emitter.js';
@@ -25,6 +26,13 @@ import { loadFakeScanner } from './fake-scanner.js';
 vi.mock('../../../../lib/compiler/native/source-watcher.js', () => ({
   watchSources: vi.fn(),
 }));
+
+vi.mock(
+  '../../../../lib/compiler/native/plugins/classic-typescript.js',
+  () => ({
+    createClassicTypeScript: vi.fn(() => ({ namespace: {} })),
+  }),
+);
 
 const ERROR = 1;
 const WARNING = 0;
@@ -149,6 +157,7 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
       closeNativeApi: vi.fn(),
       loadForPlugins: () => ({ tsBinary: ts }),
       loadNativeScanner: loadFakeScanner,
+      loadNativePluginModules: () => ({ api: {}, ast: {}, fs: {} }),
     };
     const tsConfigProvider = {
       getByConfigFilename: vi.fn(() => ({
@@ -547,22 +556,32 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
     expect(session.program.emitToString).not.toHaveBeenCalled();
   });
 
-  it('keeps the plugin outputs when a file the program never read changes', () => {
-    vi.spyOn(PluginEmitter.prototype, 'emit').mockReturnValue({});
-    const invalidate = vi.spyOn(PluginEmitter.prototype, 'invalidate');
-    session.state.dirtyOn = () => false;
-    configuration.compilerOptions.plugins = ['other-plugin'];
-    try {
-      start();
-    } finally {
-      configuration.compilerOptions.plugins = [];
-    }
-    // Written by the app itself, such as its OpenAPI document.
-    emitChange('changed', join(dir, 'swagger-spec.json'));
-    settle();
+  it.each([
+    ['TypeScript 6', 'other-plugin', PluginEmitter],
+    ['TypeScript 7', '@nestjs/swagger', NativePluginEmitter],
+  ])(
+    'keeps the outputs of a plugin on %s when a file the program never read changes',
+    (_, plugin, emitter) => {
+      const emit = vi
+        .spyOn(emitter.prototype as PluginEmitter, 'emit')
+        .mockReturnValue(new Map() as any);
+      const invalidate = vi.spyOn(emitter.prototype, 'invalidate');
+      session.state.dirtyOn = () => false;
+      configuration.compilerOptions.plugins = [plugin];
+      try {
+        start();
+      } finally {
+        configuration.compilerOptions.plugins = [];
+      }
+      expect(emit).toHaveBeenCalledTimes(1);
 
-    expect(invalidate).not.toHaveBeenCalled();
-  });
+      // Written by the app itself, such as its OpenAPI document.
+      emitChange('changed', join(dir, 'swagger-spec.json'));
+      settle();
+
+      expect(invalidate).not.toHaveBeenCalled();
+    },
+  );
 
   it('watches what the program reads outside the working directory, once', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(join(dir, 'apps/api'));
