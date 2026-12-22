@@ -18,6 +18,15 @@ import {
 } from './helpers.js';
 
 /**
+ * The result of every build so far. Do not wait for an exact number of them:
+ * files saved right before the start are built a second time, see
+ * `CATCH_UP_SCAN_DELAYS`.
+ */
+const getStatuses = (proc: { output: () => string }) =>
+  proc.output().match(/Found \d+ errors?/g) ?? [];
+const lastStatus = (proc: { output: () => string }) => getStatuses(proc).at(-1);
+
+/**
  * Watch mode of the `tsc` builder against the native TypeScript compiler
  * (`typescript@^7.1`). Same skip policy as typescript-7.e2e-spec.ts: skip
  * only when TypeScript 7 cannot be installed; fail when it installs
@@ -265,11 +274,7 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
       );
       const record = path.join(packages, '.package-lock.json');
       writeFileContent(record, readFileContent(record));
-      // The first build had none either.
-      await waitFor(
-        () => (proc.output().match(/Found 0 errors/g) ?? []).length === 2,
-        90_000,
-      );
+      await waitFor(() => lastStatus(proc) === 'Found 0 errors', 90_000);
       expect(proc.child.exitCode).toBeNull();
     } finally {
       proc.kill();
@@ -293,20 +298,26 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
       "import type { Id } from './types.js';\nexport const id: Id = 1;\n",
     );
     const proc = spawnNest('build --watch', appPath);
-    const count = (status: string) => proc.output().split(status).length - 1;
     try {
-      await waitFor(() => count('Found 0 errors') === 1, 90_000);
+      await waitFor(() => lastStatus(proc) === 'Found 0 errors', 90_000);
 
       writeFileContent(types, 'export type Id = string;\n');
-      await waitFor(() => count('Found 1 error') === 1, 90_000);
+      await waitFor(() => lastStatus(proc) === 'Found 1 error', 90_000);
       expect(proc.output()).toContain('src/user.ts');
 
       // Same types, so `user.ts` is not checked again. Its error is kept.
+      const builds = getStatuses(proc).length;
       writeFileContent(types, 'export type Id = string;\nconsole.log(1);\n');
-      await waitFor(() => count('Found 1 error') === 2, 90_000);
+      await waitFor(
+        () =>
+          readFileContent(distFile('types.js')).includes('console.log(1)') &&
+          getStatuses(proc).length > builds,
+        90_000,
+      );
+      expect(lastStatus(proc)).toBe('Found 1 error');
 
       writeFileContent(types, 'export type Id = number;\n');
-      await waitFor(() => count('Found 0 errors') === 2, 90_000);
+      await waitFor(() => lastStatus(proc) === 'Found 0 errors', 90_000);
     } finally {
       proc.kill();
       fs.rmSync(types, { force: true });
