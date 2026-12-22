@@ -92,15 +92,50 @@ export class WatchCompiler extends BaseCompiler<TypescriptWatchCompilerExtras> {
       plugins,
     );
 
-    const watchProgram = tsBin.createWatchProgram(host);
+    const closeWatchProgram = this.startWatchProgram(tsBin, host);
 
     if (manualRestart) {
       listenForManualRestart(() => {
         extras.onManualRestart?.();
-        watchProgram.close();
+        closeWatchProgram();
         this.run(configuration, tsConfigPath, appName, extras, onSuccess);
       });
     }
+  }
+
+  /**
+   * Starts a watch program and returns a function that closes it.
+   *
+   * TypeScript's `close()` does not cancel an update that is already scheduled,
+   * and running that update brings the closed program back.
+   * See https://github.com/microsoft/TypeScript/issues/64450
+   */
+  private startWatchProgram(
+    tsBin: typeof ts,
+    host: ts.WatchCompilerHostOfConfigFile<ts.EmitAndSemanticDiagnosticsBuilderProgram>,
+  ): () => void {
+    let isClosed = false;
+
+    const origSetTimeout = host.setTimeout;
+    if (origSetTimeout) {
+      host.setTimeout = (callback, ms, ...args) =>
+        origSetTimeout.call(
+          host,
+          (...callbackArgs: any[]) => {
+            if (!isClosed) {
+              callback(...callbackArgs);
+            }
+          },
+          ms,
+          ...args,
+        );
+    }
+
+    const watchProgram = tsBin.createWatchProgram(host);
+    return () => {
+      isClosed = true;
+      watchProgram.close();
+    };
   }
 
   private overrideCreateProgramFn(
