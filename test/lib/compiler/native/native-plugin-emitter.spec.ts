@@ -16,38 +16,15 @@ describe('NativePluginEmitter', () => {
   const assertSupported = vi.fn();
   const { factory } = ts;
   const parse = (file: string) => {
-    const node: any = ts.createSourceFile(
+    return ts.createSourceFile(
       file,
       sources[file],
       ts.ScriptTarget.ES2022,
       true,
     );
-    node.imports = node.statements.flatMap((item: any) =>
-      item.moduleSpecifier ? [item.moduleSpecifier] : [],
-    );
-    node.externalModuleIndicator = !sources[file].startsWith('type ');
-    node.moduleAugmentations = node.statements.filter(ts.isModuleDeclaration);
-    return node;
-  };
-  const program = {
-    getSourceFile: parse,
-    getResolvedModuleFromModuleSpecifier: ({ text }: any) => ({
-      resolvedFileName: text.replace('./', '/src/').replace('.js', '.ts'),
-    }),
-    // The types of a file are its lines with "type" in this test.
-    getDeclarationEmit: ([file]: string[]) => ({
-      outputFiles: new Map([
-        [file, { text: '' }],
-        [
-          file.replace('.ts', '.d.ts'),
-          { text: sources[file].match(/type.*/g)?.join() ?? '' },
-        ],
-      ]),
-    }),
   };
   const snapshot: any = {
     getConfiguredProject: () => ({ id: 'p' }),
-    getProgram: () => program,
     update: vi.fn((params: any) => {
       if (params.fileSystem) {
         fileSystems.push(params.fileSystem);
@@ -71,9 +48,9 @@ describe('NativePluginEmitter', () => {
   };
   const toOutput = (file: string) =>
     file.replace('/src/', '/dist/').replace('.ts', '.js');
-  const emit = () => {
+  const emit = (files = Object.keys(sources)) => {
     visited = [];
-    const outputs = Object.keys(sources).map((file) => [
+    const outputs = files.map((file) => [
       toOutput(file),
       { text: 'plain', sourceFileName: file },
     ]);
@@ -140,65 +117,12 @@ describe('NativePluginEmitter', () => {
     ]);
   });
 
-  it('runs the plugins again only for files a change affects', () => {
-    emit();
-    const change = (file: string, text: string) => {
-      sources[file] = text;
-      emitter.invalidate({ changed: [file] });
-      emit();
-      return visited;
-    };
-
-    expect(change('/src/b.dto.ts', 'baz;')).toEqual(['/src/b.dto.ts']);
-    // Through a file that exports it again.
-    expect(change('/src/kind.ts', 'export type Kind = 2;')).toEqual([
-      '/src/a.dto.ts',
-    ]);
-    expect(change('/src/kind.ts', 'export type Kind = 2; run();')).toEqual([
-      '/src/a.dto.ts',
-    ]);
-    expect(change('/src/kind.ts', '\nexport type Kind = 2; run();')).toEqual(
-      [],
-    );
-    emitter.invalidate({ created: ['/src/c.ts'] });
-    emit();
-    expect(visited).toHaveLength(2);
-  });
-
-  it.each([
-    ['a script', "type Kind = 'a';"],
-    ['"declare global"', "declare global { type Kind = 'a'; }"],
-    ['an augmented module', "declare module './a' { type Kind = 'a'; }"],
-  ])('runs the plugins again for every file when %s changes', (_, text) => {
-    sources['/src/types.ts'] = text;
-    emit();
-    sources['/src/types.ts'] = text.replace("'a'", "'b'");
-    emitter.invalidate({ changed: ['/src/types.ts'] });
-    emit();
-
-    expect(visited).toEqual(['/src/a.dto.ts', '/src/b.dto.ts']);
-  });
-
-  it('emits only those files again', () => {
-    const first = emit();
-    sources['/src/b.dto.ts'] = 'baz;';
-    emitter.invalidate({ changed: ['/src/b.dto.ts'] });
-
-    expect(emit()).toEqual({
-      ...first,
-      '/dist/b.dto.js': 'js of return "";\nbaz;',
+  it('looks only at the files it is given', () => {
+    expect(emit(['/src/b.dto.ts', '/src/kind.ts'])).toEqual({
+      '/dist/b.dto.js': 'js of return "";\nbar;',
+      '/dist/kind.js': 'plain',
     });
-    expect(fileSystems[1].map(([file]) => file)).toEqual(['/src/b.dto.ts']);
-  });
-
-  it('starts over after a plugin has failed', () => {
-    const expected = emit();
-    emitter.invalidate();
-    assertSupported.mockImplementationOnce(() => {
-      throw new Error('unsupported');
-    });
-    expect(emit).toThrow('unsupported');
-    expect(emit()).toEqual(expected);
+    expect(visited).toEqual(['/src/b.dto.ts']);
   });
 
   it('shows plugins the path an alias stands for', () => {

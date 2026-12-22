@@ -2,10 +2,12 @@ import { CLI_ERRORS, ERROR_PREFIX, MESSAGES } from '../../ui/index.js';
 import {
   NativeCompilerOptions,
   NativeDiagnostic,
+  NativeEmitOutput,
   NativeProgram,
   NativeSnapshot,
 } from '../interfaces/native-typescript.interface.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
+import type { IncrementalBuild } from './incremental-build.js';
 import { createPathAliasRewriter } from './path-alias-rewriter.js';
 import { NativePluginEmitter } from './native-plugin-emitter.js';
 import type { PluginEmitter, PluginEmitResult } from './plugin-emitter.js';
@@ -51,7 +53,8 @@ export function getConfiguredProgram(
 /**
  * Collects every diagnostic the classic `getPreEmitDiagnostics` would and,
  * unless `emit` is false, emits the program in memory. `pluginEmitter` is set
- * when compiler plugins are configured.
+ * when compiler plugins are configured. In watch mode, `incrementalBuild`
+ * limits both to the files that need it.
  */
 export function checkAndEmit(
   typescriptLoader: TypeScriptBinaryLoader,
@@ -59,37 +62,62 @@ export function checkAndEmit(
   configPath: string,
   emit: boolean,
   pluginEmitter?: PluginEmitter | NativePluginEmitter,
+  incrementalBuild?: IncrementalBuild,
 ): NativeCheckResult {
   const program = getConfiguredProgram(snapshot, configPath);
+  const previous = incrementalBuild?.start(program);
   const configErrors = getConfigErrors(typescriptLoader, program);
   if (configErrors.length > 0) {
     // See `getConfigErrors`: emitting now would write next to the sources.
     return { diagnostics: configErrors };
   }
   const options = program.getCompilerOptions();
-  const diagnostics = getPreEmitDiagnostics(program, options);
+  const programDiagnostics = program.getProgramDiagnostics();
+  const diagnostics = [
+    ...(previous?.diagnostics ?? []),
+    // Slow, as it checks the whole program. Watch mode does it afterwards,
+    // unless an error has to prevent the emit.
+    ...(previous && !options.noEmitOnError
+      ? []
+      : program.getGlobalDiagnostics()),
+    ...getFileDiagnostics(program, options, previous?.outdated),
+  ];
+  const finish = (
+    result?: Omit<NativeCheckResult, 'diagnostics'>,
+  ): NativeCheckResult => {
+    incrementalBuild?.finish({ diagnostics, outputs: result?.outputs });
+    return {
+      ...result,
+      diagnostics: [...programDiagnostics, ...diagnostics],
+    };
+  };
   if (!emit || options.noEmit) {
-    return { diagnostics };
+    return finish();
+  }
+  const hasErrors =
+    countErrors(typescriptLoader, [...programDiagnostics, ...diagnostics]) > 0;
+  if (hasErrors && options.noEmitOnError) {
+    // Not finished: these files still have to be emitted.
+    return { diagnostics: [...programDiagnostics, ...diagnostics] };
   }
   if (pluginEmitter && !(pluginEmitter instanceof NativePluginEmitter)) {
-    const hasErrors = countErrors(typescriptLoader, diagnostics) > 0;
-    if (hasErrors && options.noEmitOnError) {
-      return { diagnostics };
-    }
     const { outputs, errors } = pluginEmitter.emit();
-    return { diagnostics, outputs, emitErrors: hasErrors ? undefined : errors };
+    return finish({ outputs, emitErrors: hasErrors ? undefined : errors });
   }
-  const output = program.emitToString();
+  const partialOutput =
+    previous && emitFiles(program, options, previous.outdated);
+  const output = partialOutput ?? program.emitToString();
   diagnostics.push(...output.diagnostics);
-  if (output.emitSkipped) {
-    return { diagnostics };
+  // Also set when only the declarations of a file with an error are left out.
+  if (output.emitSkipped && output.outputFiles.size === 0) {
+    return { diagnostics: [...programDiagnostics, ...diagnostics] };
   }
   const outputFiles =
     pluginEmitter?.emit(snapshot, output.outputFiles) ?? output.outputFiles;
   const rewriteAliases = createPathAliasRewriter(options, () =>
     typescriptLoader.loadNativeScanner(),
   );
-  const outputs = new Map<string, string>();
+  const outputs = new Map(partialOutput && previous?.outputs);
   for (const [file, { text, sourceFileName }] of outputFiles) {
     outputs.set(
       file,
@@ -98,7 +126,37 @@ export function checkAndEmit(
         : text,
     );
   }
-  return { diagnostics, outputs };
+  return finish({ outputs });
+}
+
+/**
+ * Same as `emitToString`, which cannot be limited to some of the files.
+ * Returns `undefined` when a declaration has an error: `emitToString` leaves
+ * that file out, this API does not.
+ */
+function emitFiles(
+  program: NativeProgram,
+  options: NativeCompilerOptions,
+  files: readonly string[],
+): NativeEmitOutput | undefined {
+  // Another file can depend on a change only through a declaration file.
+  const sources = files.filter((file) => !/\.d\.[cm]?ts$/.test(file));
+  const results: NativeEmitOutput[] = [];
+  if (!options.emitDeclarationOnly) {
+    results.push(program.getJavaScriptEmit(sources));
+  }
+  if (options.declaration || options.composite) {
+    const declarations = program.getDeclarationEmit(sources);
+    if (declarations.diagnostics.length > 0) {
+      return undefined;
+    }
+    results.push(declarations);
+  }
+  return {
+    emitSkipped: false,
+    diagnostics: results.flatMap((result) => result.diagnostics),
+    outputFiles: new Map(results.flatMap((result) => [...result.outputFiles])),
+  };
 }
 
 /**
@@ -119,11 +177,7 @@ export function getConfigErrors(
     );
 }
 
-/**
- * Every diagnostic the classic `getPreEmitDiagnostics` would report (program
- * covers the compiler options; declaration only when declarations are
- * emitted).
- */
+/** Every diagnostic the classic `getPreEmitDiagnostics` would report. */
 export function getPreEmitDiagnostics(
   program: NativeProgram,
   options: NativeCompilerOptions,
@@ -131,11 +185,23 @@ export function getPreEmitDiagnostics(
   return [
     ...program.getProgramDiagnostics(),
     ...program.getGlobalDiagnostics(),
-    ...program.getSyntacticDiagnostics(),
-    ...program.getBindDiagnostics(),
-    ...program.getSemanticDiagnostics(),
+    ...getFileDiagnostics(program, options),
+  ];
+}
+
+/** Those in source files: in the given ones, or in all of them. */
+function getFileDiagnostics(
+  program: NativeProgram,
+  options: NativeCompilerOptions,
+  files?: readonly string[],
+): NativeDiagnostic[] {
+  return [
+    ...program.getSyntacticDiagnostics(files),
+    ...program.getBindDiagnostics(files),
+    ...program.getSemanticDiagnostics(files),
+    // Only a problem when declarations are emitted.
     ...(options.declaration || options.composite
-      ? program.getDeclarationDiagnostics()
+      ? program.getDeclarationDiagnostics(files)
       : []),
   ];
 }

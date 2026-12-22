@@ -12,7 +12,6 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import * as ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NativePluginEmitter } from '../../../../lib/compiler/native/native-plugin-emitter.js';
 import { NativeWatchCompiler } from '../../../../lib/compiler/native/native-watch-compiler.js';
 import { NativeWatchSession } from '../../../../lib/compiler/native/native-watch-session.js';
 import { PluginEmitter } from '../../../../lib/compiler/native/plugin-emitter.js';
@@ -26,13 +25,6 @@ import { loadFakeScanner } from './fake-scanner.js';
 vi.mock('../../../../lib/compiler/native/source-watcher.js', () => ({
   watchSources: vi.fn(),
 }));
-
-vi.mock(
-  '../../../../lib/compiler/native/plugins/classic-typescript.js',
-  () => ({
-    createClassicTypeScript: vi.fn(() => ({ namespace: {} })),
-  }),
-);
 
 const ERROR = 1;
 const WARNING = 0;
@@ -68,6 +60,16 @@ function createFakeSession(outDir: string) {
     getBindDiagnostics: () => [],
     getSemanticDiagnostics: () => state.semantic,
     getDeclarationDiagnostics: () => [],
+    getSourceFile: () => ({
+      imports: [],
+      externalModuleIndicator: true,
+      moduleAugmentations: [],
+    }),
+    getDeclarationEmit: (): any => ({
+      diagnostics: [],
+      outputFiles: new Map([['main.d.ts', { text: 'export {};' }]]),
+    }),
+    getJavaScriptEmit: (): any => ({ diagnostics: [], outputFiles: new Map() }),
     emitToString: vi.fn(() => ({
       emitSkipped: state.emitSkipped,
       diagnostics: [],
@@ -158,7 +160,6 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
       closeNativeApi: vi.fn(),
       loadForPlugins: () => ({ tsBinary: ts }),
       loadNativeScanner: loadFakeScanner,
-      loadNativePluginModules: () => ({ api: {}, ast: {}, fs: {} }),
     };
     const tsConfigProvider = {
       getByConfigFilename: vi.fn(() => ({
@@ -557,32 +558,117 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
     expect(session.program.emitToString).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['TypeScript 6', 'other-plugin', PluginEmitter],
-    ['TypeScript 7', '@nestjs/swagger', NativePluginEmitter],
-  ])(
-    'keeps the outputs of a plugin on %s when a file the program never read changes',
-    (_, plugin, emitter) => {
-      const emit = vi
-        .spyOn(emitter.prototype as PluginEmitter, 'emit')
-        .mockReturnValue(new Map() as any);
-      const invalidate = vi.spyOn(emitter.prototype, 'invalidate');
-      session.state.dirtyOn = () => false;
-      configuration.compilerOptions.plugins = [plugin];
-      try {
-        start();
-      } finally {
-        configuration.compilerOptions.plugins = [];
-      }
-      expect(emit).toHaveBeenCalledTimes(1);
+  it('keeps the outputs of a plugin when a file the program never read changes', () => {
+    const emit = vi.spyOn(PluginEmitter.prototype, 'emit').mockReturnValue({});
+    const invalidate = vi.spyOn(PluginEmitter.prototype, 'invalidate');
+    session.state.dirtyOn = () => false;
+    configuration.compilerOptions.plugins = ['other-plugin'];
+    try {
+      start();
+    } finally {
+      configuration.compilerOptions.plugins = [];
+    }
+    expect(emit).toHaveBeenCalledTimes(1);
 
-      // Written by the app itself, such as its OpenAPI document.
+    // Written by the app itself, such as its OpenAPI document.
+    emitChange('changed', join(dir, 'swagger-spec.json'));
+    settle();
+
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  describe('when only some files are affected', () => {
+    const main = '/project/src/main.ts';
+    let global: unknown[];
+
+    beforeEach(() => {
+      global = [];
+      Object.assign(session.program, {
+        getSourceFileNames: () => [main, '/project/src/other.ts'],
+        getGlobalDiagnostics: vi.fn(() => global),
+        getSemanticDiagnostics: vi.fn(() => session.state.semantic),
+        getJavaScriptEmit: vi.fn(() => ({
+          diagnostics: [],
+          outputFiles: new Map([[join(outDir, 'main.js'), { text: 'v2' }]]),
+        })),
+      });
+      session.state.outputs.set(join(outDir, 'other.js'), 'other');
+    });
+
+    const program = () => session.program as Record<string, any>;
+    const change = () => {
+      emitChange('changed', main);
+      settle();
+    };
+
+    it('checks and emits those, and keeps the rest', () => {
+      start();
+      change();
+
+      expect(program().getSemanticDiagnostics).toHaveBeenLastCalledWith([main]);
+      expect(program().getJavaScriptEmit).toHaveBeenCalledWith([main]);
+      expect(program().emitToString).toHaveBeenCalledTimes(1);
+      expect(readFileSync(join(outDir, 'main.js'), 'utf8')).toBe('v2');
+      expect(readFileSync(join(outDir, 'other.js'), 'utf8')).toBe('other');
+      expect(onSuccess).toHaveBeenCalledTimes(2);
+    });
+
+    it('looks for global errors once the app has restarted', () => {
+      start();
+      expect(program().getGlobalDiagnostics).toHaveBeenCalledTimes(1);
+      global = [{ code: 2318, category: ERROR }];
+      change();
+      expect(statuses().at(-1)).toMatch('Found 0 errors.');
+
+      // A file the program never reads does not cancel it.
+      session.state.dirtyOn = () => false;
       emitChange('changed', join(dir, 'swagger-spec.json'));
       settle();
+      vi.advanceTimersByTime(2_000);
+      expect(statuses().at(-1)).toMatch('Found 1 error.');
+      expect(onBuildInvalidated).toHaveBeenCalledTimes(1);
 
-      expect(invalidate).not.toHaveBeenCalled();
-    },
-  );
+      // Every build is a full one until it is gone.
+      session.state.dirtyOn = () => true;
+      global = [];
+      change();
+      expect(program().getJavaScriptEmit).toHaveBeenCalledTimes(1);
+      expect(statuses().at(-1)).toMatch('Found 0 errors.');
+      expect(onSuccess).toHaveBeenCalledTimes(3);
+    });
+
+    it('looks for them once, and not after it is closed', () => {
+      start();
+      change();
+      vi.advanceTimersByTime(10_000);
+      expect(program().getGlobalDiagnostics).toHaveBeenCalledTimes(2);
+      change();
+      compiler.close();
+      vi.advanceTimersByTime(10_000);
+      expect(program().getGlobalDiagnostics).toHaveBeenCalledTimes(2);
+    });
+
+    it('looks for them first with "noEmitOnError"', () => {
+      session.state.options.noEmitOnError = true;
+      start();
+      global = [{ code: 2318, category: ERROR }];
+      change();
+      expect(statuses().at(-1)).toMatch('Found 1 error.');
+      expect(program().getJavaScriptEmit).not.toHaveBeenCalled();
+      expect(readFileSync(join(outDir, 'main.js'), 'utf8')).toBe('main v1');
+    });
+
+    it('emits everything while a declaration has an error', () => {
+      session.state.options.declaration = true;
+      start();
+      program().getDeclarationEmit = () => ({
+        diagnostics: [{ code: 4094, category: ERROR }],
+        outputFiles: new Map(),
+      });
+      change();
+      expect(program().emitToString).toHaveBeenCalledTimes(2);
+    });
+  });
 
   it('watches what the program reads outside the working directory, once', () => {
     vi.spyOn(process, 'cwd').mockReturnValue(join(dir, 'apps/api'));

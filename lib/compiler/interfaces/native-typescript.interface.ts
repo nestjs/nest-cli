@@ -12,6 +12,8 @@ export interface NativeDiagnostic {
   code?: number;
   /** `DiagnosticCategory`: 0 = Warning, 1 = Error, 2 = Suggestion, 3 = Message. */
   category?: number;
+  /** The file the problem is in, if it is in one. */
+  fileName?: string;
 }
 
 export interface NativeFormatDiagnosticsHost {
@@ -62,12 +64,22 @@ export interface NativeProgram extends NativeFormatDiagnosticsHost {
   getConfigFileNames(): readonly string[];
   /** Invalid compiler options, and problems with files as a whole. */
   getProgramDiagnostics(): readonly NativeDiagnostic[];
-  /** Type errors without a file, such as a global type that is missing. */
+  /**
+   * Type errors without a file, such as a global type that is missing. Checks
+   * the whole program to find them.
+   */
   getGlobalDiagnostics(): readonly NativeDiagnostic[];
-  getSyntacticDiagnostics(): readonly NativeDiagnostic[];
-  getBindDiagnostics(): readonly NativeDiagnostic[];
-  getSemanticDiagnostics(): readonly NativeDiagnostic[];
-  getDeclarationDiagnostics(): readonly NativeDiagnostic[];
+  /** These four are for every file unless told which. */
+  getSyntacticDiagnostics(
+    files?: readonly string[],
+  ): readonly NativeDiagnostic[];
+  getBindDiagnostics(files?: readonly string[]): readonly NativeDiagnostic[];
+  getSemanticDiagnostics(
+    files?: readonly string[],
+  ): readonly NativeDiagnostic[];
+  getDeclarationDiagnostics(
+    files?: readonly string[],
+  ): readonly NativeDiagnostic[];
   /** Syntax errors and the like found while reading the tsconfig itself. */
   getConfigFileParsingDiagnostics(): readonly NativeDiagnostic[];
   emit(): NativeEmitResult;

@@ -281,6 +281,39 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
     }
   });
 
+  it('build --watch finds errors in files that were not saved', async (ctx) => {
+    if (!supported) {
+      return ctx.skip();
+    }
+    const types = path.join(appPath, 'src', 'types.ts');
+    const user = path.join(appPath, 'src', 'user.ts');
+    writeFileContent(types, 'export type Id = number;\n');
+    writeFileContent(
+      user,
+      "import type { Id } from './types.js';\nexport const id: Id = 1;\n",
+    );
+    const proc = spawnNest('build --watch', appPath);
+    const count = (status: string) => proc.output().split(status).length - 1;
+    try {
+      await waitFor(() => count('Found 0 errors') === 1, 90_000);
+
+      writeFileContent(types, 'export type Id = string;\n');
+      await waitFor(() => count('Found 1 error') === 1, 90_000);
+      expect(proc.output()).toContain('src/user.ts');
+
+      // Same types, so `user.ts` is not checked again. Its error is kept.
+      writeFileContent(types, 'export type Id = string;\nconsole.log(1);\n');
+      await waitFor(() => count('Found 1 error') === 2, 90_000);
+
+      writeFileContent(types, 'export type Id = number;\n');
+      await waitFor(() => count('Found 0 errors') === 2, 90_000);
+    } finally {
+      proc.kill();
+      fs.rmSync(types, { force: true });
+      fs.rmSync(user, { force: true });
+    }
+  });
+
   it('build --watch survives deleting a source file nothing imports', async (ctx) => {
     if (!supported) {
       return ctx.skip();

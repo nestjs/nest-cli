@@ -14,6 +14,7 @@ import {
 import type { WatchRestartHooks } from '../interfaces/watch-restart-hooks.interface.js';
 import { TSC_LOG_ERROR_PREFIX } from '../swc/constants.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
+import { IncrementalBuild } from './incremental-build.js';
 import {
   checkAndEmit,
   getConfiguredProgram,
@@ -66,6 +67,8 @@ const SOURCE_EXTENSIONS = new Set([
 const DECLARATION_OUTPUT = /\.d\.[cm]?ts(\.map)?$/;
 /** Same delay `tsc --watch` waits for a burst of saves to settle. */
 const DEBOUNCE_MS = 250;
+/** Lets the app start first, see `checkGlobalTypes`. */
+const GLOBAL_CHECK_DELAY_MS = 1_000;
 
 /**
  * Watch mode on the native TypeScript compiler (TypeScript 7.1+), which has
@@ -89,6 +92,10 @@ export class NativeWatchSession {
   private snapshot?: NativeSnapshot;
   private fileWatcher?: SourceWatcher;
   private flushTimer?: NodeJS.Timeout;
+  private globalCheckTimer?: NodeJS.Timeout;
+  /** The last build skipped `checkGlobalTypes`. */
+  private needsGlobalCheck = false;
+  private readonly incrementalBuild = new IncrementalBuild();
   private readonly pendingChanges = new Map<string, FileChangeKind>();
   /** Files saved before the watcher was ready; others may be gone since. */
   private readonly missedChanges = new Set<string>();
@@ -153,6 +160,7 @@ export class NativeWatchSession {
     }
     this.closed = true;
     clearTimeout(this.flushTimer);
+    clearTimeout(this.globalCheckTimer);
     void this.fileWatcher?.close();
     try {
       this.snapshot?.dispose();
@@ -188,6 +196,7 @@ export class NativeWatchSession {
 
   private scheduleFlush() {
     clearTimeout(this.flushTimer);
+    clearTimeout(this.globalCheckTimer);
     this.flushTimer = setTimeout(() => this.flush(), DEBOUNCE_MS);
   }
 
@@ -201,9 +210,14 @@ export class NativeWatchSession {
       if (project && !project.dirty) {
         // Nothing the program read has changed. The plugin outputs stay
         // valid too, even when the app writes a `.json` file on every start.
+        this.scheduleGlobalCheck();
         return;
       }
-      this.options.pluginEmitter?.invalidate(fileNotifications);
+      this.invalidatePlugins(fileNotifications);
+      this.incrementalBuild.prepare(
+        project && this.snapshot!.getProgram(project.id),
+        fileNotifications,
+      );
       // Unlike the classic watch compiler, a rebuild that starts does not
       // invalidate a restart `onSuccess` scheduled: outputs are written in the
       // same tick the build finishes, so a delayed restart can never land on
@@ -258,7 +272,8 @@ export class NativeWatchSession {
       this.restartPending = true;
       try {
         this.reportStatus('Starting compilation in watch mode...', true);
-        this.options.pluginEmitter?.invalidate();
+        this.invalidatePlugins();
+        this.incrementalBuild.reset();
         this.notify({ invalidateAll: true, changed: this.getConfigFiles() });
         this.updateSnapshot({ ensurePrograms: true });
         this.build();
@@ -287,7 +302,10 @@ export class NativeWatchSession {
       this.options.configPath,
       !this.options.checkOnly,
       this.options.pluginEmitter,
+      this.incrementalBuild,
     );
+    this.needsGlobalCheck = this.incrementalBuild.isPartial;
+    this.scheduleGlobalCheck();
     const runtimeOutputChanged = result.outputs
       ? this.writeOutputs(result.outputs)
       : false;
@@ -314,6 +332,45 @@ export class NativeWatchSession {
     if (this.restartPending) {
       this.restartPending = false;
       this.options.onSuccess?.();
+    }
+  }
+
+  /** Only TypeScript 6 keeps something between builds. */
+  private invalidatePlugins(changes?: NativeFileNotifications) {
+    const { pluginEmitter } = this.options;
+    if (pluginEmitter && 'invalidate' in pluginEmitter) {
+      pluginEmitter.invalidate(changes);
+    }
+  }
+
+  private scheduleGlobalCheck() {
+    clearTimeout(this.globalCheckTimer);
+    if (this.needsGlobalCheck) {
+      this.globalCheckTimer = setTimeout(
+        () => this.checkGlobalTypes(),
+        GLOBAL_CHECK_DELAY_MS,
+      );
+    }
+  }
+
+  /**
+   * An error without a file, such as `using` without the "lib" it needs, is
+   * only found by checking the whole program. That can take longer than all
+   * the rest of a rebuild, so it happens once the app has restarted.
+   */
+  private checkGlobalTypes() {
+    this.needsGlobalCheck = false;
+    try {
+      const program = getConfiguredProgram(
+        this.snapshot!,
+        this.options.configPath,
+      );
+      if (program.getGlobalDiagnostics().length > 0) {
+        this.incrementalBuild.reset();
+        this.build();
+      }
+    } catch (err) {
+      this.reportFailure(err);
     }
   }
 
