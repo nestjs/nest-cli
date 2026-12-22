@@ -742,6 +742,7 @@ describe('TypeCheckerHost', () => {
         getNativeModule: vi.fn(() => ({
           DiagnosticCategory: { Warning: 0, Error: 1 },
           formatDiagnosticsWithColorAndContext: () => 'formatted',
+          sortAndDeduplicateDiagnostics: (items: unknown[]) => items,
         })),
       };
       Object.defineProperty(typeCheckerHost, 'typescriptLoader', {

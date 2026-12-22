@@ -14,6 +14,7 @@ import { NativeCompiler } from '../../../../lib/compiler/native/native-compiler.
 import { PluginEmitter } from '../../../../lib/compiler/native/plugin-emitter.js';
 import { Configuration } from '../../../../lib/configuration/index.js';
 import { CLI_ERRORS, MESSAGES } from '../../../../lib/ui/index.js';
+import { loadFakeScanner } from './fake-scanner.js';
 
 const ERROR = 1;
 const WARNING = 0;
@@ -80,11 +81,13 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
       API: vi.fn(),
       DiagnosticCategory: { Warning: WARNING, Error: ERROR },
       formatDiagnosticsWithColorAndContext: vi.fn(() => 'formatted'),
+      sortAndDeduplicateDiagnostics: (items: unknown[]) => [...new Set(items)],
     };
     typescriptLoader = {
       getNativeModule: vi.fn(() => nativeModule),
       loadNativeApi: vi.fn(() => api),
       closeNativeApi: vi.fn(),
+      loadNativeScanner: loadFakeScanner,
       loadForPlugins: vi.fn(() => ({
         tsBinary: ts,
         redirectPath: '/cli/node_modules/typescript/lib/typescript.js',
@@ -174,13 +177,43 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
         ...diagnostics.semantic,
         ...diagnostics.emit,
       ],
-      program,
+      expect.anything(),
     );
     // Like tsc: type errors do not prevent the emit.
     expect(existsSync(join(outDir, 'main.js'))).toBe(true);
     expect(console.info).toHaveBeenCalledWith('Found 5 error(s).\n');
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('reports an error that several phases find only once', () => {
+    const redeclared = { code: 2451, category: ERROR };
+    const exported = { code: 4094, category: ERROR };
+    run(
+      buildCompiler({
+        options: { declaration: true },
+        diagnostics: {
+          bind: [redeclared],
+          semantic: [redeclared],
+          declaration: [exported],
+          emit: [exported],
+        },
+      }),
+    );
+
+    expect(console.info).toHaveBeenCalledWith('Found 2 error(s).\n');
+  });
+
+  it('prints paths relative to the working directory, not to the tsconfig', () => {
+    const compiler = buildCompiler({
+      diagnostics: { semantic: [{ code: 2322, category: ERROR }] },
+    });
+    program.getCurrentDirectory = () => join(dir, 'apps/api');
+    run(compiler);
+
+    const [, host] =
+      nativeModule.formatDiagnosticsWithColorAndContext.mock.calls[0];
+    expect(host.getCurrentDirectory()).toBe(dir);
   });
 
   it('prints warnings but does not count them as errors', () => {
@@ -219,7 +252,7 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
     expect(existsSync(outDir)).toBe(false);
     expect(
       nativeModule.formatDiagnosticsWithColorAndContext,
-    ).toHaveBeenCalledWith([syntaxError], program);
+    ).toHaveBeenCalledWith([syntaxError], expect.anything());
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(onSuccess).not.toHaveBeenCalled();
   });

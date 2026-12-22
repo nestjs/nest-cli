@@ -140,6 +140,9 @@ export interface NativeApiOptions {
 export interface NativeTypeScriptModule {
   API: new (options?: NativeApiOptions) => NativeApi;
   DiagnosticCategory: { Warning: number; Error: number };
+  sortAndDeduplicateDiagnostics(
+    diagnostics: readonly NativeDiagnostic[],
+  ): NativeDiagnostic[];
   formatDiagnostics(
     diagnostics: readonly NativeDiagnostic[],
     host: NativeFormatDiagnosticsHost,
@@ -148,4 +151,25 @@ export interface NativeTypeScriptModule {
     diagnostics: readonly NativeDiagnostic[],
     host: NativeFormatDiagnosticsHost,
   ): string;
+}
+
+/** What the CLI uses of `typescript/ast`. */
+export interface NativeScannerModule {
+  SyntaxKind: Record<string, number>;
+  createScanner(
+    skipTrivia: boolean,
+    languageVariant?: number,
+    text?: string,
+  ): NativeScanner;
+}
+
+export interface NativeScanner {
+  scan(): number;
+  reScanSlashToken(): number;
+  reScanTemplateToken(isTaggedTemplate: boolean): number;
+  resetTokenState(position: number): void;
+  isUnterminated(): boolean;
+  getTokenValue(): string;
+  getTokenStart(): number;
+  getTokenEnd(): number;
 }

@@ -3,6 +3,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPathAliasRewriter } from '../../../../lib/compiler/native/path-alias-rewriter.js';
+import { loadFakeScanner } from './fake-scanner.js';
 
 const NODENEXT_MODULE = 199;
 const NODENEXT_RESOLUTION = 99;
@@ -25,18 +26,23 @@ describe('createPathAliasRewriter (native compiler, "paths")', () => {
   });
 
   const rewriterFor = (options: Record<string, unknown> = {}) =>
-    createPathAliasRewriter({
-      paths: {
-        '@app/common': ['libs/common/src'],
-        '@app/common/*': ['libs/common/src/*'],
+    createPathAliasRewriter(
+      {
+        paths: {
+          '@app/common': ['libs/common/src'],
+          '@app/common/*': ['libs/common/src/*'],
+        },
+        pathsBasePath: dir,
+        ...options,
       },
-      pathsBasePath: dir,
-      ...options,
-    })!;
+      loadFakeScanner,
+    )!;
 
   it('returns nothing when the program has no aliases', () => {
-    expect(createPathAliasRewriter({})).toBeUndefined();
-    expect(createPathAliasRewriter({ paths: {} })).toBeUndefined();
+    expect(createPathAliasRewriter({}, loadFakeScanner)).toBeUndefined();
+    expect(
+      createPathAliasRewriter({ paths: {} }, loadFakeScanner),
+    ).toBeUndefined();
   });
 
   it('rewrites every place a module specifier is emitted (CommonJS)', () => {
@@ -61,6 +67,47 @@ describe('createPathAliasRewriter (native compiler, "paths")', () => {
         'import "../../../libs/common/src";',
         'export declare const d: typeof import("../../../libs/common/src");',
       ].join('\n'),
+    );
+  });
+
+  it('rewrites a dynamic import with a comment or a template literal', () => {
+    const text = [
+      'import(/* webpackChunkName: "common" */ "@app/common");',
+      'require(/* a */ /* b */ "@app/common/shared");',
+      'import(`@app/common`, { with: {} });',
+    ].join('\n');
+
+    expect(rewriterFor()(text, source)).toBe(
+      [
+        'import(/* webpackChunkName: "common" */ "../../../libs/common/src");',
+        'require(/* a */ /* b */ "../../../libs/common/src/shared");',
+        'import(`../../../libs/common/src`, { with: {} });',
+      ].join('\n'),
+    );
+  });
+
+  it.each([
+    `const a = "import { b } from '@app/common';";`,
+    `const a = 'require("@app/common")';`,
+    'const a = `\nimport { b } from "@app/common";\n`;',
+    'const a = `${{ b: `}` }.b} from "@app/common"`;',
+    '// from "@app/common"',
+    '/* import("@app/common") */',
+    'log("from", "@app/common");',
+    'jest.require("@app/common");',
+  ])('leaves text that only looks like an import alone: %s', (text) => {
+    expect(rewriterFor()(text, source)).toBe(text);
+  });
+
+  it.each([
+    ['a regular expression', `const a = /["'\`]/g;`],
+    ['a regular expression after ")"', 'if (a) /`/.test(b);'],
+    ['a division', 'const a = b / c; const d = e.type / 2;'],
+    ['a template with braces', 'const a = `${() => { return `}`; }}`;'],
+    ['preserved JSX', `const a = <p>Don't {b}</p>;`],
+  ])('finds an import after %s', (_, code) => {
+    expect(rewriterFor()(`${code}\nimport("@app/common");`, source)).toBe(
+      `${code}\nimport("../../../libs/common/src");`,
     );
   });
 

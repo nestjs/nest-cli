@@ -3,6 +3,7 @@ import * as ts from 'typescript';
 import { CLI_ERRORS } from '../ui/index.js';
 import {
   NativeApi,
+  NativeScannerModule,
   NativeTypeScriptModule,
 } from './interfaces/native-typescript.interface.js';
 
@@ -28,6 +29,7 @@ const NATIVE_API_ENTRY_POINTS = [
 export class TypeScriptBinaryLoader {
   private tsBinary?: typeof ts;
   private installedTypeScript?: typeof ts;
+  private nativeEntryPoint?: string;
   private nativeModule?: NativeTypeScriptModule | null;
   private nativeApi?: NativeApi;
 
@@ -119,9 +121,7 @@ export class TypeScriptBinaryLoader {
     for (const entryPoint of NATIVE_API_ENTRY_POINTS) {
       let entryPath: string;
       try {
-        entryPath = require.resolve(entryPoint, {
-          paths: [process.cwd(), ...this.getModulePaths()],
-        });
+        entryPath = this.resolveFromProject(entryPoint);
       } catch {
         // Not installed, or TypeScript 6 or older.
         continue;
@@ -129,6 +129,7 @@ export class TypeScriptBinaryLoader {
       const candidate = require(entryPath) as Partial<NativeTypeScriptModule>;
       if (isCompleteNativeModule(candidate)) {
         this.nativeModule = candidate;
+        this.nativeEntryPoint = entryPoint;
         break;
       }
     }
@@ -147,6 +148,13 @@ export class TypeScriptBinaryLoader {
       );
     }
     return nativeModule;
+  }
+
+  /** Returns `typescript/ast` of the same installation as the native API. */
+  public loadNativeScanner(): NativeScannerModule {
+    this.getNativeModule();
+    const entryPoint = this.nativeEntryPoint!.replace(/sync$/, 'ast');
+    return require(this.resolveFromProject(entryPoint));
   }
 
   /**
@@ -177,16 +185,19 @@ export class TypeScriptBinaryLoader {
       return this.installedTypeScript;
     }
     try {
-      const tsBinaryPath = require.resolve('typescript', {
-        paths: [process.cwd(), ...this.getModulePaths()],
-      });
-      this.installedTypeScript = require(tsBinaryPath);
+      this.installedTypeScript = require(this.resolveFromProject('typescript'));
       return this.installedTypeScript!;
     } catch {
       throw new Error(
         'TypeScript could not be found! Please, install "typescript" package.',
       );
     }
+  }
+
+  private resolveFromProject(specifier: string): string {
+    return require.resolve(specifier, {
+      paths: [process.cwd(), ...this.getModulePaths()],
+    });
   }
 
   private getInstalledVersion(): string {

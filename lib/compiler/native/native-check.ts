@@ -81,7 +81,9 @@ export function checkAndEmit(
   if (output.emitSkipped) {
     return { diagnostics };
   }
-  const rewriteAliases = createPathAliasRewriter(options);
+  const rewriteAliases = createPathAliasRewriter(options, () =>
+    typescriptLoader.loadNativeScanner(),
+  );
   const outputs = new Map<string, string>();
   for (const [file, { text, sourceFileName }] of output.outputFiles) {
     outputs.set(
@@ -141,13 +143,25 @@ export function getPreEmitDiagnostics(
 export function reportDiagnostics(
   typescriptLoader: TypeScriptBinaryLoader,
   program: NativeProgram,
-  { diagnostics, emitErrors }: NativeCheckResult,
+  result: NativeCheckResult,
   printSummary: boolean,
 ): number {
+  const { emitErrors } = result;
   const nativeTs = typescriptLoader.getNativeModule();
+  // Several phases can find the same error: bind and semantic, declaration
+  // and emit.
+  const diagnostics = nativeTs.sortAndDeduplicateDiagnostics(
+    result.diagnostics,
+  );
   if (diagnostics.length > 0) {
     console.error(
-      nativeTs.formatDiagnosticsWithColorAndContext(diagnostics, program),
+      nativeTs.formatDiagnosticsWithColorAndContext(diagnostics, {
+        // The program's own directory is the one of its tsconfig. Terminals
+        // only open paths that are relative to where the command runs.
+        getCurrentDirectory: () => process.cwd(),
+        getCanonicalFileName: (file) => program.getCanonicalFileName(file),
+        getNewLine: () => program.getNewLine(),
+      }),
     );
   }
   if (emitErrors) {
