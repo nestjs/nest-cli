@@ -27,7 +27,7 @@ describe('InfoCommand', () => {
     await program.parseAsync(['node', 'nest', 'info']);
 
     expect(action.handle).toHaveBeenCalledTimes(1);
-    expect(action.handle).toHaveBeenCalledWith({ json: false });
+    expect(action.handle).toHaveBeenCalledWith();
   });
 
   it('responds to the "i" alias', async () => {
@@ -36,15 +36,7 @@ describe('InfoCommand', () => {
     await program.parseAsync(['node', 'nest', 'i']);
 
     expect(action.handle).toHaveBeenCalledTimes(1);
-    expect(action.handle).toHaveBeenCalledWith({ json: false });
-  });
-
-  it('passes the --json flag to the action', async () => {
-    const program = buildProgram(action);
-
-    await program.parseAsync(['node', 'nest', 'info', '--json']);
-
-    expect(action.handle).toHaveBeenCalledWith({ json: true });
+    expect(action.handle).toHaveBeenCalledWith();
   });
 
   it('exposes the expected description on the registered command', () => {

@@ -51,12 +51,8 @@ export class InfoAction extends AbstractAction {
     '@nestjs/websockets',
   ];
 
-  public async handle(context?: { json?: boolean }) {
+  public async handle() {
     this.manager = await PackageManagerFactory.find();
-    if (context?.json) {
-      await this.displayJson();
-      return;
-    }
     this.displayBanner();
     await this.displaySystemInformation();
     await this.displayNestInformation();
@@ -101,52 +97,16 @@ export class InfoAction extends AbstractAction {
     }
   }
 
-  private async displayJson(): Promise<void> {
-    const packages: Record<
-      string,
-      { installed: string | null; requested: string }
-    > = {};
-    try {
-      const dependencies = this.collectNestDependencies(
-        this.readProjectPackageDependencies(),
-      );
-      dependencies.forEach(({ packageName, installed, requested }) => {
-        packages[packageName] = { installed: installed ?? null, requested };
-      });
-    } catch {}
-
-    const info = {
-      system: {
-        os: osName(platform(), release()) + ' ' + release(),
-        node: process.version,
-        packageManager: {
-          name: this.manager.name.toLowerCase(),
-          version: await this.readPackageManagerVersion(),
-        },
-      },
-      cli: { version: this.readCliVersion() },
-      packages,
-    };
-    console.info(JSON.stringify(info, null, 2));
-  }
-
-  private async readPackageManagerVersion(): Promise<string | null> {
-    try {
-      return await this.manager.version();
-    } catch {
-      return null;
-    }
-  }
-
   private displayCliVersion(): void {
     console.info(green`[Nest CLI]`);
-    console.info('Nest CLI Version :', blue(this.readCliVersion()), '\n');
-  }
-
-  private readCliVersion(): string {
-    return JSON.parse(
-      readFileSync(join(__dirname, '../package.json')).toString(),
-    ).version;
+    console.info(
+      'Nest CLI Version :',
+      blue(
+        JSON.parse(readFileSync(join(__dirname, '../package.json')).toString())
+          .version,
+      ),
+      '\n',
+    );
   }
 
   private readProjectPackageDependencies(): PackageJsonDependencies {

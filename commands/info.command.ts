@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { exitIfExtraArgs } from '../lib/utils/extra-args-warning.js';
 import { AbstractCommand } from './abstract.command.js';
 
 export class InfoCommand extends AbstractCommand {
@@ -7,9 +8,10 @@ export class InfoCommand extends AbstractCommand {
       .command('info')
       .alias('i')
       .description('Display Nest project details.')
-      .option('--json', 'Output the details as JSON.')
-      .action(async (options: { json?: boolean }) => {
-        await this.action.handle({ json: !!options.json });
+      .action(async (command: Command) => {
+        exitIfExtraArgs(command, 0);
+
+        await this.action.handle();
       });
   }
 }

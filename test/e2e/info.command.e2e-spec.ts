@@ -55,13 +55,5 @@ describe('Info Command (e2e)', () => {
       expect(output).toMatch(/platform-express version/i);
       expect(output).toMatch(/core version\s+: \d+\.\d+\.\d+ \(requested /i);
     });
-
-    it('should print the details as JSON', () => {
-      const info = JSON.parse(runNest('info --json', appPath));
-
-      expect(info.system.node).toBe(process.version);
-      expect(info.packages['@nestjs/core'].installed).toMatch(/^\d+\.\d+\.\d+/);
-      expect(info.packages['@nestjs/core'].requested).toBeDefined();
-    });
   });
 });
