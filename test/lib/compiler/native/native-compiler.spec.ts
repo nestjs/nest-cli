@@ -73,6 +73,7 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
         diagnostics: diagnostics.emit ?? [],
         outputFiles: new Map(emitSkipped ? [] : Object.entries(files)),
       })),
+      getProgramDiagnostics: vi.fn(() => diagnostics.program ?? []),
       getGlobalDiagnostics: vi.fn(() => diagnostics.global ?? []),
       getSyntacticDiagnostics: vi.fn(() => diagnostics.syntactic ?? []),
       getBindDiagnostics: vi.fn(() => diagnostics.bind ?? []),
@@ -173,7 +174,8 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
 
   it('reports diagnostics from every phase plus emit, still writes, and exits with 1', () => {
     const diagnostics = {
-      global: [{ code: 5025, category: ERROR }],
+      program: [{ code: 5108, category: ERROR }],
+      global: [{ code: 2318, category: ERROR }],
       syntactic: [{ code: 1005, category: ERROR }],
       bind: [{ code: 2300, category: ERROR }],
       semantic: [{ code: 2322, category: ERROR }],
@@ -186,6 +188,7 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
       nativeModule.formatDiagnosticsWithColorAndContext,
     ).toHaveBeenCalledWith(
       [
+        ...diagnostics.program,
         ...diagnostics.global,
         ...diagnostics.syntactic,
         ...diagnostics.bind,
@@ -196,7 +199,7 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
     );
     // Like tsc: type errors do not prevent the emit.
     expect(existsSync(join(outDir, 'main.js'))).toBe(true);
-    expect(console.info).toHaveBeenCalledWith('Found 5 error(s).\n');
+    expect(console.info).toHaveBeenCalledWith('Found 6 error(s).\n');
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(onSuccess).not.toHaveBeenCalled();
   });

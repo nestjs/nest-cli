@@ -120,8 +120,8 @@ export function getConfigErrors(
 }
 
 /**
- * Every diagnostic the classic `getPreEmitDiagnostics` would report (global
- * covers config parsing and options; declaration only when declarations are
+ * Every diagnostic the classic `getPreEmitDiagnostics` would report (program
+ * covers the compiler options; declaration only when declarations are
  * emitted).
  */
 export function getPreEmitDiagnostics(
@@ -129,6 +129,7 @@ export function getPreEmitDiagnostics(
   options: NativeCompilerOptions,
 ): NativeDiagnostic[] {
   return [
+    ...program.getProgramDiagnostics(),
     ...program.getGlobalDiagnostics(),
     ...program.getSyntacticDiagnostics(),
     ...program.getBindDiagnostics(),

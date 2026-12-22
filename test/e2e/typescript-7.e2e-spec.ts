@@ -99,6 +99,30 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     }
   });
 
+  it('reports a compiler option that TypeScript 7 rejects', (ctx) => {
+    if (!supported) {
+      return ctx.skip();
+    }
+    const configPath = path.join(appPath, 'tsconfig.es5.json');
+    writeFileContent(
+      configPath,
+      JSON.stringify({
+        extends: './tsconfig.json',
+        compilerOptions: { target: 'es5' },
+      }),
+    );
+    try {
+      const { exitCode, stderr } = runNestRaw(
+        'build --path tsconfig.es5.json',
+        appPath,
+      );
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain('TS5108');
+    } finally {
+      fs.rmSync(configPath, { force: true });
+    }
+  });
+
   it('rewrites "paths" aliases in imports only, and prints paths relative to the working directory', (ctx) => {
     if (!supported) {
       return ctx.skip();
