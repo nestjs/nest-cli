@@ -62,8 +62,7 @@
     "minimatch": "11.0.10",
     "node-emoji": "2.2.0",
     "ora": "9.4.1",
-    "tsconfig-paths": "4.2.0",
-    "typescript": "~6.0.2"
+    "tsconfig-paths": "4.2.0"
   },
   "devDependencies": {
     "@commitlint/cli": "21.3.0",
@@ -84,6 +83,7 @@
     "release-it": "21.3.0",
     "ts-loader": "9.6.2",
     "tsconfig-paths-webpack-plugin": "4.2.0",
+    "typescript": "~6.0.2",
     "vite": "8.4.4",
     "vitest": "5.1.2",
     "webpack": "5.114.0",
@@ -101,6 +101,7 @@
     "fork-ts-checker-webpack-plugin": "^9.1.0",
     "ts-loader": "^9.5.4",
     "tsconfig-paths-webpack-plugin": "^4.2.0",
+    "typescript": "*",
     "webpack": "^5.105.4",
     "webpack-node-externals": "^3.0.0"
   },

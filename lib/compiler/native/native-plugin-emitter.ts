@@ -1,4 +1,5 @@
 import {
+  NativeApi,
   NativeEmitOutputFile,
   NativeSnapshot,
 } from '../interfaces/native-typescript.interface.js';
@@ -7,6 +8,7 @@ import {
   ClassicTypeScript,
   NativePluginModules,
 } from './plugins/classic-typescript.js';
+import { readsFile } from '../plugins/native-plugins.js';
 import { createNativePathAliasResolver } from './path-alias-rewriter.js';
 import {
   SourceEditor,
@@ -18,19 +20,12 @@ import {
   remapSourceMap,
 } from './plugins/source-map-remapper.js';
 
-/** The compiler plugins of Nest itself, which `NativePluginEmitter` runs. */
-const NEST_PLUGIN = /^@nestjs\/(?:swagger|graphql)(?:\/plugin)?$/;
-
 type OutputFiles = ReadonlyMap<string, NativeEmitOutputFile>;
 
 interface EditedSource {
   original: string;
   text: string;
   pieces: SourcePiece[];
-}
-
-export function isNestPlugin(name: string): boolean {
-  return NEST_PLUGIN.test(name);
 }
 
 /**
@@ -50,7 +45,10 @@ export class NativePluginEmitter {
     private readonly configPath: string,
     private readonly plugins: MultiNestCompilerPlugins,
     private readonly classicTypeScript: ClassicTypeScript,
-    private readonly modules: NativePluginModules & { fs: any },
+    private readonly modules: NativePluginModules & {
+      fs: any;
+      getSession?: () => NativeApi;
+    },
   ) {
     this.editor = new SourceEditor(modules.ast);
   }
@@ -63,15 +61,8 @@ export class NativePluginEmitter {
         files.add(sourceFileName);
       }
     }
-    const edited = this.runPlugins(
-      snapshot.getConfiguredProject(this.configPath)!,
-      files,
-    );
-    if (edited.size === 0) {
-      return outputFiles;
-    }
     const result = new Map(outputFiles);
-    for (const [file, output] of this.emitEditedSources(snapshot, edited)) {
+    for (const [file, output] of this.emitEdited(snapshot, files)) {
       // With "emitDeclarationOnly" there is no JavaScript to replace.
       if (result.has(file)) {
         result.set(file, output);
@@ -80,13 +71,27 @@ export class NativePluginEmitter {
     return result;
   }
 
+  /** Runs the plugins and emits the JavaScript of the files they change. */
+  public emitEdited(
+    snapshot: NativeSnapshot,
+    files: Iterable<string>,
+  ): OutputFiles {
+    const edited = this.runPlugins(snapshot, files);
+    return edited.size > 0
+      ? this.emitEditedSources(snapshot, edited)
+      : new Map();
+  }
+
   /** Returns the files that a plugin changes. */
   private runPlugins(
-    project: any,
-    files: ReadonlySet<string>,
+    snapshot: NativeSnapshot,
+    files: Iterable<string>,
   ): Map<string, EditedSource> {
     const edited = new Map<string, EditedSource>();
-    const program = this.classicTypeScript.createProgram(project);
+    const program = this.classicTypeScript.createProgram(
+      snapshot.getConfiguredProject(this.configPath)!,
+      this.modules.getSession?.(),
+    );
     const options = program.getCompilerOptions();
     const context = {
       factory: this.classicTypeScript.namespace.factory,
@@ -97,7 +102,7 @@ export class NativePluginEmitter {
     );
     const resolveAlias = createNativePathAliasResolver(options);
     const transformedFiles = [...files].filter((file) =>
-      isTransformed(file, transformers),
+      readsFile(file, transformers),
     );
     program.prefetch(transformedFiles);
     for (const file of transformedFiles) {
@@ -151,38 +156,6 @@ export class NativePluginEmitter {
     } finally {
       layered.dispose();
     }
-  }
-}
-
-/**
- * Whether any plugin does something with a file. They decide by its name, so
- * this avoids fetching the syntax tree of every file in the project.
- */
-function isTransformed(
-  fileName: string,
-  transformers: Array<(node: any) => any>,
-): boolean {
-  const isRead = new Error();
-  const placeholder = new Proxy(
-    { fileName },
-    {
-      get: (target, key) => {
-        if (key === 'fileName') {
-          return target.fileName;
-        }
-        throw isRead;
-      },
-    },
-  );
-  try {
-    return transformers.some(
-      (transform) => transform(placeholder) !== placeholder,
-    );
-  } catch (error) {
-    if (error === isRead) {
-      return true;
-    }
-    throw error;
   }
 }
 

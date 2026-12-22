@@ -94,4 +94,39 @@ describe('createClassicTypeScript', () => {
       '"typeChecker.getSomethingNew"',
     );
   });
+
+  it('knows a type that a file declares but does not export', () => {
+    const file = ts.createSourceFile(
+      'a.ts',
+      `class Local {}\nexport class Exported {}`,
+      ts.ScriptTarget.ES2022,
+      true,
+    );
+    const moduleSymbol = { id: 1, name: '"a"', declarations: [] };
+    const getSymbol = (index: number, parent?: object) => ({
+      id: index + 2,
+      declarations: [{ resolve: () => file.statements[index] }],
+      getParent: () => parent,
+    });
+    const symbols = [getSymbol(0), getSymbol(1, moduleSymbol)];
+    const classic = createClassicTypeScript({
+      api: ts,
+      ast: { ...ts, factory: { createIdentifier: () => new (class {})() } },
+    });
+    const checker = classic
+      .createProgram({
+        checker: {
+          getSymbolAtLocation: (node: any) =>
+            symbols[file.statements.indexOf(node)],
+        },
+        program: { getCompilerOptions: () => ({}) },
+      })
+      .getTypeChecker();
+    const isReferenced = () =>
+      file.statements.map(
+        (node) => checker.getSymbolAtLocation(node).isReferenced,
+      );
+
+    expect(isReferenced()).toEqual([true, false]);
+  });
 });

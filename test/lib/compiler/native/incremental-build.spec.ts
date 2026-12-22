@@ -158,6 +158,21 @@ describe('IncrementalBuild', () => {
     ]);
   });
 
+  it('counts a generated file as changed, but only if it was there', () => {
+    build.prepare(program, { changed: ['/src/a.ts'] });
+    build.addGenerated('\\src\\b.ts');
+    program = createProgram();
+    expect(build.start(program)?.outdated.sort()).toEqual([
+      '/src/a.ts',
+      '/src/b.ts',
+    ]);
+    build.finish({ diagnostics: [] });
+
+    build.prepare(program, { changed: ['/src/a.ts'] });
+    build.addGenerated('/src/new.ts');
+    expect(build.start(createProgram())).toBeUndefined();
+  });
+
   it('needs every file after a build that did not finish', () => {
     build.prepare(program, { changed: ['/src/b.ts'] });
     build.start(program);

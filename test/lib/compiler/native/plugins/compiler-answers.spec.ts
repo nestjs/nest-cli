@@ -55,15 +55,6 @@ describe('CompilerAnswers', () => {
       {
         api: { ...ts },
         ast: ts,
-        batch: (requests) => {
-          if (batchFails) {
-            throw new TypeError('batch is not a function');
-          }
-          batches++;
-          requests.forEach((request) => {
-            while (!request.next().done);
-          });
-        },
       },
       {
         getSourceFile: answer('getSourceFile', () => file),
@@ -84,6 +75,19 @@ describe('CompilerAnswers', () => {
         ),
         getIndexInfoOfType: answer('getIndexInfoOfType', () => undefined),
         typeToString: answer('typeToString', () => 'string'),
+      },
+      {
+        batch: (...requests) => {
+          if (batchFails) {
+            throw new TypeError('batch is not a function');
+          }
+          batches++;
+          requests.forEach((request) => {
+            while (!request.next().done);
+          });
+          return [];
+        },
+        printer: { printNode: () => '' },
       },
     );
   });

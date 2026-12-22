@@ -17,7 +17,9 @@ import { TypeScriptBinaryLoader } from '../typescript-loader.js';
 import { IncrementalBuild } from './incremental-build.js';
 import {
   checkAndEmit,
+  countErrors,
   getConfiguredProgram,
+  getFileDiagnostics,
   reportDiagnostics,
 } from './native-check.js';
 import type { NativePluginEmitter } from './native-plugin-emitter.js';
@@ -49,6 +51,15 @@ export interface NativeWatchSessionOptions extends WatchRestartHooks {
    * See `restartPending`.
    */
   onSuccess?: () => void;
+  generatedFile?: GeneratedFile;
+}
+
+/** A source file that is generated from the others. */
+export interface GeneratedFile {
+  /** Absolute path of the file. */
+  path: string;
+  /** Returns whether the file has changed. */
+  generate: (snapshot: NativeSnapshot) => boolean;
 }
 
 /** Files the compiler can read as sources, declarations or JSON modules. */
@@ -112,6 +123,8 @@ export class NativeWatchSession {
    * Starts `true`: the first clean build always starts the app.
    */
   private restartPending = true;
+  /** What `generatedFile` has on disk. */
+  private generatedText?: string;
   private closed = false;
 
   constructor(
@@ -129,6 +142,7 @@ export class NativeWatchSession {
       openProjects: [this.options.configPath],
     });
     try {
+      this.updateGeneratedFile();
       this.build();
     } catch (err) {
       this.reportFailure(err);
@@ -233,10 +247,72 @@ export class NativeWatchSession {
           : { openProjects: [this.options.configPath] },
       );
       this.watchOutsideFiles();
+      this.updateGeneratedFile(fileNotifications);
       this.build();
     } catch (err) {
       this.reportFailure(err);
     }
+  }
+
+  /**
+   * Checking the file can take far longer than the rest of a rebuild: it
+   * refers to types all over the project. So it is generated before, and
+   * checked only once.
+   */
+  private updateGeneratedFile(changes?: NativeFileNotifications) {
+    const { generatedFile } = this.options;
+    if (!generatedFile || (changes && !this.isGeneratedFileOutdated(changes))) {
+      return;
+    }
+    const { path, generate } = generatedFile;
+    const kind = existsSync(path) ? 'changed' : 'created';
+    try {
+      if (!generate(this.snapshot!)) {
+        return;
+      }
+    } catch (err) {
+      // The code may still be being edited, such as a class without a name.
+      this.reportFailure(err);
+      return;
+    }
+    this.generatedText = readFileIfExists(path);
+    this.incrementalBuild.addGenerated(path);
+    this.notify({ [kind]: [path] });
+    this.updateSnapshot({
+      ensurePrograms: [
+        this.snapshot!.getConfiguredProject(this.options.configPath)!.id,
+      ],
+    });
+  }
+
+  /**
+   * Code with errors would generate less, so the file stays as it is then.
+   * Unless it has errors itself: it still refers to what was renamed.
+   */
+  private isGeneratedFileOutdated(changes: NativeFileNotifications): boolean {
+    const isGenerated = (file: string) =>
+      resolve(file) === this.options.generatedFile!.path;
+    const files = [changes.changed, changes.created, changes.deleted].flatMap(
+      (names) => names ?? [],
+    );
+    if (!changes.invalidateAll && files.every(isGenerated)) {
+      return false;
+    }
+    const program = getConfiguredProgram(
+      this.snapshot!,
+      this.options.configPath,
+    );
+    const sources = program.getSourceFileNames();
+    const hasErrors = (names: string[]) =>
+      names.length > 0 &&
+      countErrors(
+        this.typescriptLoader,
+        getFileDiagnostics(program, program.getCompilerOptions(), names),
+      ) > 0;
+    return (
+      !hasErrors(sources.filter((file) => !isGenerated(file))) ||
+      hasErrors(sources.filter(isGenerated))
+    );
   }
 
   /**
@@ -417,18 +493,31 @@ export class NativeWatchSession {
     previous.dispose();
   }
 
+  /** The compiler already knows of it, see `updateGeneratedFile`. */
+  private isOwnWrite(file: string): boolean {
+    return (
+      file === this.options.generatedFile?.path &&
+      this.generatedText !== undefined &&
+      readFileIfExists(file) === this.generatedText
+    );
+  }
+
   private takePendingChanges(): NativeFileNotifications {
     const notifications: Required<
       Pick<NativeFileNotifications, 'changed' | 'created' | 'deleted'>
     > = { changed: [], created: [], deleted: [] };
     for (const [file, kind] of this.pendingChanges) {
-      notifications[kind].push(file);
+      if (!this.isOwnWrite(file)) {
+        notifications[kind].push(file);
+      }
     }
     this.pendingChanges.clear();
     if (this.missedChanges.size === 0 && !this.packagesChanged) {
       return notifications;
     }
-    notifications.created.push(...this.missedChanges);
+    notifications.created.push(
+      ...[...this.missedChanges].filter((file) => !this.isOwnWrite(file)),
+    );
     this.missedChanges.clear();
     this.packagesChanged = false;
     return { ...notifications, invalidateAll: true };

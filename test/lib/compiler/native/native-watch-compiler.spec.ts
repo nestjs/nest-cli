@@ -158,7 +158,8 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
       }),
       loadNativeApi: vi.fn(() => session.api),
       closeNativeApi: vi.fn(),
-      loadForPlugins: () => ({ tsBinary: ts }),
+      isNativeApiRequired: () => false,
+      load: () => ts,
       loadNativeScanner: loadFakeScanner,
     };
     const tsConfigProvider = {
@@ -731,6 +732,106 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
       expect(existsSync(outDir)).toBe(false);
       expect(onTypeCheck).toHaveBeenCalledTimes(1);
       expect(statuses()).toEqual([]);
+    });
+
+    describe('with a file that is generated from the others', () => {
+      const generate = vi.fn();
+      let generated: string;
+      let source: string;
+      /** The files with an error. */
+      let failing: string[];
+
+      beforeEach(() => {
+        checker.close();
+        generated = join(dir, 'metadata.ts');
+        source = join(dir, 'cat.dto.ts');
+        failing = [];
+        let version = 0;
+        generate.mockReset().mockImplementation(() => {
+          writeFileSync(generated, `v${++version}`);
+          return true;
+        });
+        Object.assign(session.program, {
+          getSourceFileNames: () => [source, generated],
+          getSemanticDiagnostics: (files = [source, generated]) =>
+            [files]
+              .flat()
+              .filter((file: string) => failing.includes(file))
+              .map((fileName: string) => ({
+                code: 2322,
+                category: ERROR,
+                fileName,
+              })),
+        });
+        checker = new NativeWatchSession(typescriptLoader as any, {
+          configPath: join(dir, 'tsconfig.json'),
+          checkOnly: true,
+          onSuccess: onTypeCheck,
+          generatedFile: { path: generated, generate },
+        });
+        checker.start();
+      });
+
+      const save = (file = source) => {
+        generate.mockClear();
+        onTypeCheck.mockClear();
+        session.updates.length = 0;
+        emitChange('changed', file);
+        settle();
+      };
+
+      it('generates it before the check', () => {
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(session.updates[0].fileNotifications).toEqual({
+          created: [generated],
+        });
+        expect(onTypeCheck).toHaveBeenCalledTimes(1);
+
+        save();
+        expect(generate).toHaveBeenCalledTimes(1);
+        expect(
+          session.updates.flatMap((update) => update.fileNotifications ?? []),
+        ).toEqual([
+          expect.objectContaining({ changed: [source] }),
+          { changed: [generated] },
+        ]);
+        expect(onTypeCheck).toHaveBeenCalledTimes(1);
+      });
+
+      it('does not react to its own write', () => {
+        session.state.dirtyOn = ({ changed = [], created = [] }) =>
+          changed.length + created.length > 0;
+        save(generated);
+
+        expect(generate).not.toHaveBeenCalled();
+        expect(onTypeCheck).not.toHaveBeenCalled();
+      });
+
+      it('keeps it while other files have errors', () => {
+        failing = [source];
+        save();
+        expect(generate).not.toHaveBeenCalled();
+
+        // It refers to something that was renamed.
+        failing = [source, generated];
+        save();
+        expect(generate).toHaveBeenCalledTimes(1);
+      });
+
+      it('reports a plugin that fails, and still checks', () => {
+        generate.mockImplementation(() => {
+          throw new Error('a class without a name');
+        });
+        failing = [];
+        emitChange('changed', source);
+        onTypeCheck.mockClear();
+        settle();
+
+        expect(console.error).toHaveBeenCalledWith(
+          expect.stringContaining('a class without a name'),
+        );
+        expect(onTypeCheck).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('reports errors, and calls back after every clean check', () => {

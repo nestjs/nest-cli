@@ -6,20 +6,29 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'fs';
-import { createRequire } from 'module';
 import { tmpdir } from 'os';
 import { join, resolve } from 'path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { FOUND_NO_ISSUES_METADATA_GENERATION_SKIPPED } from '../../lib/compiler/swc/constants.js';
+import { createTempDir, npmInstall, removeTempDir } from './helpers.js';
 
 // Remembers every class it has seen, like the visitors of "@nestjs/swagger" and
 // "@nestjs/graphql", and throws on a class without a name, as the Swagger one
 // does. With "broken", the generated file never passes the check and each
 // visitor instance writes a different one.
 const PLUGIN = `
-const ts = require(${JSON.stringify(createRequire(import.meta.url).resolve('typescript'))});
+const ts = require('typescript');
 const { basename } = require('path');
 const { factory } = ts;
 const object = (name, value) => factory.createObjectLiteralExpression([
@@ -220,8 +229,29 @@ describe('Forked Type-Checker E2E', () => {
     await expect(exitPromise).resolves.toEqual({ code: 0, signal: null });
   });
 
-  describe('plugin metadata', () => {
+  // With TypeScript 7 alone, only the plugins of Nest are allowed.
+  describe.each([
+    { version: 6, pluginName: 'dto-plugin' },
+    { version: 7, pluginName: '@nestjs/swagger' },
+  ])('plugin metadata (TypeScript $version)', ({ version, pluginName }) => {
     let output: string;
+    let typescriptDir = resolve('node_modules/typescript');
+    let installDir: string | undefined;
+
+    beforeAll(() => {
+      if (version === 7) {
+        installDir = createTempDir('nest-forked-tc-ts7-');
+        writeFileSync(join(installDir, 'package.json'), '{}');
+        npmInstall(installDir, 'typescript@^7.1');
+        typescriptDir = join(installDir, 'node_modules/typescript');
+      }
+    });
+
+    afterAll(() => {
+      if (installDir) {
+        removeTempDir(installDir);
+      }
+    });
 
     const write = (file: string, content: string) =>
       writeFileSync(join(tempDir!, 'src', file), content);
@@ -242,8 +272,13 @@ describe('Forked Type-Checker E2E', () => {
 
     async function startChecker(pluginOptions = {}) {
       tempDir = realpathSync(mkdtempSync(join(tmpdir(), 'nest-forked-tc-')));
-      const pluginDir = join(tempDir, 'node_modules/dto-plugin');
+      const pluginDir = join(tempDir, 'node_modules', pluginName);
       mkdirSync(pluginDir, { recursive: true });
+      symlinkSync(
+        typescriptDir,
+        join(tempDir, 'node_modules/typescript'),
+        'junction',
+      );
       writeFileSync(join(pluginDir, 'plugin.js'), PLUGIN);
       writeFileSync(
         join(tempDir, 'tsconfig.json'),
@@ -275,7 +310,7 @@ describe('Forked Type-Checker E2E', () => {
           join(tempDir, 'tsconfig.json'),
           'undefined',
           'src',
-          JSON.stringify([{ name: 'dto-plugin', options: pluginOptions }]),
+          JSON.stringify([{ name: pluginName, options: pluginOptions }]),
         ],
         { cwd: tempDir, silent: true },
       );

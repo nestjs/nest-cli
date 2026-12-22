@@ -7,6 +7,8 @@ import {
 import { FOUND_NO_ISSUES_GENERATING_METADATA } from '../swc/constants.js';
 import { TypeCheckerHost } from '../swc/type-checker-host.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
+import type { ClassicProgram } from '../native/plugins/classic-typescript.js';
+import { getVisitedSourceFiles, isClassicProgram } from './native-plugins.js';
 import { PluginMetadataPrinter } from './plugin-metadata-printer.js';
 
 const RELATIVE_PATH_RE = /^\.\.?\//;
@@ -243,11 +245,17 @@ export class PluginMetadataGenerator {
     outputDir: string,
     filename?: string,
   ): boolean {
-    for (const sourceFile of programRef.getSourceFiles()) {
-      if (!sourceFile.isDeclarationFile) {
-        visitors.forEach((visitor) => visitor.visit(programRef, sourceFile));
-      }
+    const classicProgram = isClassicProgram(programRef)
+      ? (programRef as ClassicProgram)
+      : undefined;
+    const tsBinary = (classicProgram?.typescript ?? this.tsBinary) as typeof ts;
+    const sourceFiles: readonly ts.SourceFile[] = classicProgram
+      ? getVisitedSourceFiles(classicProgram, visitors)
+      : programRef.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    for (const sourceFile of sourceFiles) {
+      visitors.forEach((visitor) => visitor.visit(programRef, sourceFile));
     }
+    classicProgram?.assertSupported();
 
     let typeImports: Record<string, string> = {};
     const collectedMetadata: Record<
@@ -274,7 +282,7 @@ export class PluginMetadataGenerator {
     // resolver, rewrite both the metadata import call expressions and the
     // typeImports map values to include the `.js` extension. See #3364.
     if (requiresExplicitImportExtensions(programRef.getCompilerOptions())) {
-      rewriteCollectedMetadataForNodeNext(collectedMetadata, this.tsBinary);
+      rewriteCollectedMetadataForNodeNext(collectedMetadata, tsBinary);
       for (const key of Object.keys(typeImports)) {
         typeImports[key] = rewriteAsyncImportString(typeImports[key]);
       }
@@ -287,7 +295,7 @@ export class PluginMetadataGenerator {
         outputDir,
         filename,
       },
-      this.tsBinary,
+      tsBinary,
     );
   }
 }

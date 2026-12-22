@@ -1,4 +1,7 @@
-import type { NativePluginModules } from './classic-typescript.js';
+import type {
+  NativePluginModules,
+  NativePluginSession,
+} from './classic-typescript.js';
 
 /** A question to the compiler process, for `api.batch()` of TypeScript 7. */
 type Question = Generator<any, any, any>;
@@ -29,6 +32,7 @@ export class CompilerAnswers {
     private readonly modules: NativePluginModules,
     private readonly program: any,
     checker: any,
+    private readonly session?: NativePluginSession,
   ) {
     const { TypeFormatFlags } = modules.api;
     this.checker = checker;
@@ -79,7 +83,7 @@ export class CompilerAnswers {
 
   private ask(questions: Question[]) {
     for (const items of chunk(questions, QUESTIONS_PER_BATCH)) {
-      this.modules.batch?.(items.map(attempt));
+      this.session?.batch(...items.map(attempt));
     }
   }
 

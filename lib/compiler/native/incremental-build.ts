@@ -92,6 +92,19 @@ export class IncrementalBuild {
     }));
   }
 
+  /**
+   * Adds a file that was generated since. Comparing its types could take as
+   * long as checking it, so they count as changed.
+   */
+  public addGenerated(file: string) {
+    const name = file.replace(/\\/g, '/');
+    if (this.lastBuild?.files.includes(name)) {
+      this.pending?.push({ file: name, types: undefined, isGlobal: false });
+    } else {
+      this.pending = undefined;
+    }
+  }
+
   /** Returns `undefined` when the whole program has to be built. */
   public start(program: NativeProgram): PreviousBuild | undefined {
     const { lastBuild, pending } = this;

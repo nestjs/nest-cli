@@ -2,9 +2,13 @@ import { fork } from 'child_process';
 import { dirname, join, normalize, relative } from 'path';
 import { fileURLToPath } from 'url';
 import { Configuration } from '../configuration/index.js';
-import { CLI_ERRORS } from '../ui/index.js';
 import { treeKillSync } from '../utils/tree-kill.js';
 import { getValueOrDefault } from './helpers/get-value-or-default.js';
+import { getClassicTypeScript } from './native/plugins/classic-typescript.js';
+import {
+  assertCanRunOnNativeCompiler,
+  getPluginName,
+} from './plugins/native-plugins.js';
 import { PluginMetadataGenerator } from './plugins/plugin-metadata-generator.js';
 import { PluginsLoader } from './plugins/plugins-loader.js';
 import {
@@ -47,28 +51,29 @@ export abstract class BaseCompiler<T = Record<string, any>> {
       appName,
     );
 
-    this.assertPluginsCanLoad(pluginsConfig);
-    const plugins = this.pluginsLoader.load(pluginsConfig, { pathToSource });
+    const plugins = this.pluginsLoader.load(
+      pluginsConfig,
+      { pathToSource },
+      this.getTypeScriptForPlugins(pluginsConfig),
+    );
     return plugins;
   }
 
   /**
-   * Plugins import `typescript` and use its classic compiler API. With
-   * TypeScript 7 alone that import resolves to a module without it, so
-   * loading them would fail with an unrelated-looking error. Only the `tsc`
-   * builder handles that case, see `NativeCompilerBase.createPluginEmitter`.
+   * Plugins import `typescript` and use its classic compiler API, which
+   * TypeScript 7 alone does not have. This is what they get in its place.
    */
-  private assertPluginsCanLoad(pluginsConfig: unknown) {
-    if (!Array.isArray(pluginsConfig) || pluginsConfig.length === 0) {
-      return;
+  private getTypeScriptForPlugins(pluginsConfig: unknown) {
+    const loader = new TypeScriptBinaryLoader();
+    if (
+      !Array.isArray(pluginsConfig) ||
+      pluginsConfig.length === 0 ||
+      !loader.isNativeApiRequired()
+    ) {
+      return undefined;
     }
-    if (!new TypeScriptBinaryLoader().isNativeApiRequired()) {
-      return;
-    }
-    const names = pluginsConfig.map((entry: string | { name: string }) =>
-      typeof entry === 'object' ? entry.name : String(entry),
-    );
-    throw new Error(CLI_ERRORS.PLUGINS_UNSUPPORTED_ON_NATIVE_TYPESCRIPT(names));
+    assertCanRunOnNativeCompiler(pluginsConfig.map(getPluginName));
+    return getClassicTypeScript(loader.loadNativePluginModules()).namespace;
   }
 
   protected getPathToSource(
@@ -108,9 +113,16 @@ export abstract class BaseCompiler<T = Record<string, any>> {
     configuration: Required<Configuration>,
     tsConfigPath: string,
     appName: string | undefined,
-    extras: { watch?: boolean; typeCheck?: boolean; silent?: boolean },
+    extras: {
+      watch?: boolean;
+      typeCheck?: boolean;
+      silent?: boolean;
+      /** Whether the plugins write their metadata. Defaults to `true`. */
+      generateMetadata?: boolean;
+    },
   ) {
     const silent = this.isSilent(extras);
+    const { generateMetadata = true } = extras;
     if (extras.watch) {
       const args = [
         tsConfigPath,
@@ -128,11 +140,13 @@ export abstract class BaseCompiler<T = Record<string, any>> {
         // "compilerOptions.plugins", and the non-watch path loads them per
         // application through loadPlugins().
         JSON.stringify(
-          getValueOrDefault(
-            configuration,
-            'compilerOptions.plugins',
-            appName,
-          ) ?? [],
+          (generateMetadata &&
+            getValueOrDefault(
+              configuration,
+              'compilerOptions.plugins',
+              appName,
+            )) ||
+            [],
         ),
         String(silent),
       ];
@@ -149,11 +163,9 @@ export abstract class BaseCompiler<T = Record<string, any>> {
         () => childProcessRef && treeKillSync(childProcessRef.pid!),
       );
     } else {
-      const { readonlyVisitors } = this.loadPlugins(
-        configuration,
-        tsConfigPath,
-        appName,
-      );
+      const { readonlyVisitors } = generateMetadata
+        ? this.loadPlugins(configuration, tsConfigPath, appName)
+        : { readonlyVisitors: [] };
       const outputDir = this.getPathToSource(
         configuration,
         tsConfigPath,

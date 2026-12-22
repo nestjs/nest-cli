@@ -82,31 +82,6 @@ export class TypeScriptBinaryLoader {
   }
 
   /**
-   * Returns the classic compiler for compiler plugins: the installed one, or
-   * else the TypeScript 6 the CLI itself depends on. `redirectPath` is set in
-   * the latter case, where the plugins' own `typescript` import would find
-   * TypeScript 7.
-   */
-  public loadForPlugins(): { tsBinary: typeof ts; redirectPath?: string } {
-    if (this.hasProgrammaticApi()) {
-      return { tsBinary: this.load() };
-    }
-    const redirectPath = this.resolveBundledTypeScript();
-    const tsBinary = require(redirectPath);
-    if (!hasClassicApi(tsBinary)) {
-      throw new Error(
-        CLI_ERRORS.PLUGINS_CLASSIC_API_NOT_FOUND(tsBinary.version),
-      );
-    }
-    return { tsBinary, redirectPath };
-  }
-
-  /** The `typescript` dependency of the CLI, not the one of the project. */
-  protected resolveBundledTypeScript(): string {
-    return require.resolve('typescript');
-  }
-
-  /**
    * Returns the native API module (`typescript/sync`, or
    * `@typescript/native/sync` next to TypeScript 6), or `null` when it is
    * absent or incomplete. Detection is a feature probe on purpose, so that
@@ -152,7 +127,10 @@ export class TypeScriptBinaryLoader {
   }
 
   /** What compiler plugins need from TypeScript 7 besides `sync`. */
-  public loadNativePluginModules(): NativePluginModules & { fs: any } {
+  public loadNativePluginModules(): NativePluginModules & {
+    fs: any;
+    getSession: () => NativeApi;
+  } {
     const api = this.getNativeModule();
     const [packageName] = this.nativeEntryPoint!.split('/sync');
     const load = (name: string) =>
@@ -161,7 +139,7 @@ export class TypeScriptBinaryLoader {
       api,
       ast: load('ast'),
       fs: load('fs'),
-      batch: (requests) => this.loadNativeApi().batch(...requests),
+      getSession: () => this.loadNativeApi(),
     };
   }
 
@@ -228,8 +206,8 @@ export class TypeScriptBinaryLoader {
       return;
     }
     // A caller reaching for the classic API while the native one is present
-    // is a feature the native path does not cover yet (plugins, swc type
-    // checking, webpack); say so instead of asking to install 7.1.
+    // is a feature the native path does not cover (a script of the user with
+    // `PluginMetadataGenerator`); say so instead of asking to install 7.1.
     throw new Error(
       this.hasNativeApi()
         ? CLI_ERRORS.CLASSIC_API_REQUIRED_ON_NATIVE_TYPESCRIPT(tsBinary.version)

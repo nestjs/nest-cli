@@ -591,7 +591,12 @@ describe('Rspack Compiler', () => {
             expect.anything(),
             'tsconfig.json',
             undefined,
-            { watch: false, typeCheck: true, silent: false },
+            {
+              watch: false,
+              typeCheck: true,
+              silent: false,
+              generateMetadata: true,
+            },
           );
         } else {
           expect(runTypeCheckerSpy).not.toHaveBeenCalled();
@@ -639,7 +644,12 @@ describe('Rspack Compiler', () => {
         expect.anything(),
         'tsconfig.json',
         undefined,
-        { watch: false, typeCheck: true, silent: false },
+        {
+          watch: false,
+          typeCheck: true,
+          silent: false,
+          generateMetadata: false,
+        },
       );
       expect(vi.mocked(rspackDefaultsFactory).mock.lastCall?.[9]).toBe(true);
       defaultGet.mockReturnValue('');
@@ -666,7 +676,7 @@ describe('Rspack Compiler', () => {
         expect.anything(),
         'tsconfig.json',
         undefined,
-        { watch: true, typeCheck: true, silent: false },
+        { watch: true, typeCheck: true, silent: false, generateMetadata: true },
       );
       expect(mockWatch).toHaveBeenCalledTimes(1);
     });
@@ -696,7 +706,12 @@ describe('Rspack Compiler', () => {
           expect.anything(),
           'tsconfig.json',
           undefined,
-          { watch: false, typeCheck: true, silent: true },
+          {
+            watch: false,
+            typeCheck: true,
+            silent: true,
+            generateMetadata: true,
+          },
         );
 
         compiler.run(
@@ -713,7 +728,12 @@ describe('Rspack Compiler', () => {
           expect.anything(),
           'tsconfig.json',
           undefined,
-          { watch: true, typeCheck: true, silent: true },
+          {
+            watch: true,
+            typeCheck: true,
+            silent: true,
+            generateMetadata: true,
+          },
         );
 
         logSpy.mockClear();
@@ -779,7 +799,7 @@ describe('Rspack Compiler', () => {
         expect.anything(),
         'tsconfig.json',
         undefined,
-        { watch: false, typeCheck: true, silent: true },
+        { watch: false, typeCheck: true, silent: true, generateMetadata: true },
       );
       warnSpy.mockRestore();
     });

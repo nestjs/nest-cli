@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NativeCompiler } from '../../../../lib/compiler/native/native-compiler.js';
 import { NativePluginEmitter } from '../../../../lib/compiler/native/native-plugin-emitter.js';
 import { PluginEmitter } from '../../../../lib/compiler/native/plugin-emitter.js';
-import { createClassicTypeScript } from '../../../../lib/compiler/native/plugins/classic-typescript.js';
+import { getClassicTypeScript } from '../../../../lib/compiler/native/plugins/classic-typescript.js';
 import * as redirect from '../../../../lib/compiler/plugins/typescript-redirect.js';
 import { Configuration } from '../../../../lib/configuration/index.js';
 import { CLI_ERRORS, MESSAGES } from '../../../../lib/ui/index.js';
@@ -22,7 +22,7 @@ import { loadFakeScanner } from './fake-scanner.js';
 vi.mock(
   '../../../../lib/compiler/native/plugins/classic-typescript.js',
   () => ({
-    createClassicTypeScript: vi.fn(),
+    getClassicTypeScript: vi.fn(),
   }),
 );
 vi.mock(
@@ -104,10 +104,8 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
       closeNativeApi: vi.fn(),
       loadNativePluginModules: vi.fn(() => ({ api: {}, ast: {}, fs: {} })),
       loadNativeScanner: loadFakeScanner,
-      loadForPlugins: vi.fn(() => ({
-        tsBinary: ts,
-        redirectPath: '/cli/node_modules/typescript/lib/typescript.js',
-      })),
+      isNativeApiRequired: vi.fn(() => false),
+      load: vi.fn(() => ts),
     };
     const tsConfigProvider = {
       getByConfigFilename: vi.fn(() => ({
@@ -371,22 +369,31 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
       const compiler = buildCompiler();
       run(compiler, onSuccess, withPlugins(['other-plugin']));
 
-      expect(pluginsLoader.load).toHaveBeenCalledWith(
-        ['other-plugin'],
-        { pathToSource: join(dir, 'src') },
-        '/cli/node_modules/typescript/lib/typescript.js',
-      );
+      expect(pluginsLoader.load).toHaveBeenCalledWith(['other-plugin'], {
+        pathToSource: join(dir, 'src'),
+      });
       expect(program.getSemanticDiagnostics).toHaveBeenCalled();
       expect(program.emitToString).not.toHaveBeenCalled();
       expect(readFileSync(join(outDir, 'main.js'), 'utf8')).toBe('from TS 6');
       expect(onSuccess).toHaveBeenCalled();
     });
 
+    it('rejects a plugin that is not from Nest with TypeScript 7 alone', () => {
+      const compiler = buildCompiler();
+      typescriptLoader.isNativeApiRequired.mockReturnValue(true);
+      const plugins = ['@nestjs/swagger', { name: 'other-plugin' }];
+
+      expect(() => run(compiler, undefined, withPlugins(plugins))).toThrow(
+        CLI_ERRORS.PLUGINS_UNKNOWN_ON_NATIVE_TYPESCRIPT(['other-plugin']),
+      );
+      expect(emit).not.toHaveBeenCalled();
+    });
+
     describe('of Nest', () => {
       const typescript = { namespace: {}, createProgram: vi.fn() };
 
       beforeEach(() => {
-        vi.mocked(createClassicTypeScript).mockReturnValue(typescript as any);
+        vi.mocked(getClassicTypeScript).mockReturnValue(typescript as any);
         vi.spyOn(redirect, 'supportsTypeScriptRedirect').mockReturnValue(true);
       });
 
@@ -401,7 +408,7 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
           );
         run(buildCompiler(), undefined, withPlugins(plugins));
 
-        expect(typescriptLoader.loadForPlugins).not.toHaveBeenCalled();
+        expect(typescriptLoader.load).not.toHaveBeenCalled();
         expect(pluginsLoader.load).toHaveBeenCalledWith(
           plugins,
           { pathToSource: join(dir, 'src') },
@@ -431,12 +438,24 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
 
         expect(emit).toHaveBeenCalled();
       });
+
+      it('name the Node.js version they need with TypeScript 7 alone', () => {
+        vi.mocked(redirect.supportsTypeScriptRedirect).mockReturnValue(false);
+        const compiler = buildCompiler();
+        typescriptLoader.isNativeApiRequired.mockReturnValue(true);
+
+        expect(() =>
+          run(compiler, undefined, withPlugins(['@nestjs/swagger'])),
+        ).toThrow(
+          CLI_ERRORS.PLUGINS_REDIRECT_UNSUPPORTED(process.versions.node),
+        );
+      });
     });
 
     it('does not touch TypeScript 6 without plugins', () => {
       run(buildCompiler());
 
-      expect(typescriptLoader.loadForPlugins).not.toHaveBeenCalled();
+      expect(typescriptLoader.load).not.toHaveBeenCalled();
       expect(pluginsLoader.load).not.toHaveBeenCalled();
       expect(emit).not.toHaveBeenCalled();
       expect(program.emitToString).toHaveBeenCalled();

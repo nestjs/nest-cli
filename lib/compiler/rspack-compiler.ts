@@ -167,6 +167,7 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
           watch: true,
           typeCheck: true,
           silent,
+          generateMetadata: typeCheck,
         });
       }
       const afterCallback = this.createAfterCallback(
@@ -206,6 +207,7 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
               watch: false,
               typeCheck: true,
               silent,
+              generateMetadata: typeCheck,
             }),
           )
             .then(executeRspackRun)

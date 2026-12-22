@@ -190,7 +190,7 @@ export function getPreEmitDiagnostics(
 }
 
 /** Those in source files: in the given ones, or in all of them. */
-function getFileDiagnostics(
+export function getFileDiagnostics(
   program: NativeProgram,
   options: NativeCompilerOptions,
   files?: readonly string[],
@@ -248,7 +248,7 @@ export function reportDiagnostics(
   return errorsCount;
 }
 
-function countErrors(
+export function countErrors(
   typescriptLoader: TypeScriptBinaryLoader,
   diagnostics: readonly NativeDiagnostic[],
 ): number {

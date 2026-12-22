@@ -1,4 +1,5 @@
 import { CLI_ERRORS } from '../../../ui/index.js';
+import type { NativeApi } from '../../interfaces/native-typescript.interface.js';
 import { requiresExplicitImportExtensions } from '../../helpers/requires-explicit-import-extensions.js';
 import { CompilerAnswers } from './compiler-answers.js';
 
@@ -19,14 +20,20 @@ import { CompilerAnswers } from './compiler-answers.js';
 export interface NativePluginModules {
   api: any;
   ast: any;
-  /** Sends the requests of many generators to the compiler process at once. */
-  batch?(requests: ReadonlyArray<Generator<any, any, any>>): void;
 }
+
+/** The connection to the compiler process, as far as plugins need it. */
+export type NativePluginSession = Pick<NativeApi, 'batch' | 'printer'>;
 
 export interface ClassicProgram {
   getCompilerOptions(): Record<string, any>;
   getTypeChecker(): any;
   getSourceFile(fileName: string): any;
+  getSourceFileNames(): readonly string[];
+  getSemanticDiagnostics(sourceFile: any): readonly unknown[];
+  /** `ClassicTypeScript.namespace` with what it takes to print a file. */
+  typescript: Record<string, any>;
+  assertSupported(): void;
   /** Fetches what plugins are going to ask about these files. */
   prefetch(fileNames: readonly string[]): void;
 }
@@ -34,7 +41,7 @@ export interface ClassicProgram {
 export interface ClassicTypeScript {
   /** What `import * as ts from 'typescript'` gives a plugin. */
   namespace: Record<string, any>;
-  createProgram(project: any): ClassicProgram;
+  createProgram(project: any, session?: NativePluginSession): ClassicProgram;
   /**
    * Throws if a plugin has used something that is not here. The plugins
    * catch errors and leave the property out, which nobody would notice.
@@ -59,6 +66,23 @@ const METADATA_ONLY = [
 
 /** Plugins compare this with versions they no longer support. */
 const CLASSIC_VERSION = '6.0';
+
+const instances = new WeakMap<object, ClassicTypeScript>();
+
+/**
+ * The one all plugins of this process share: Node.js loads a plugin only
+ * once, so it keeps the `typescript` it was loaded with.
+ */
+export function getClassicTypeScript(
+  modules: NativePluginModules,
+): ClassicTypeScript {
+  let instance = instances.get(modules.api);
+  if (!instance) {
+    instance = createClassicTypeScript(modules);
+    instances.set(modules.api, instance);
+  }
+  return instance;
+}
 
 export function createClassicTypeScript(
   modules: NativePluginModules,
@@ -133,6 +157,8 @@ export function createClassicTypeScript(
     getJSDocDeprecatedTag: (node: any) =>
       [...ast.getJSDocTags(node)].find(ast.isJSDocDeprecatedTag),
 
+    isStringLiteralLike: (node: any) =>
+      ast.isStringLiteral(node) || ast.isNoSubstitutionTemplateLiteral(node),
     isPropertySignature: ast.isPropertySignatureDeclaration,
     isMethodSignature: ast.isMethodSignatureDeclaration,
     isGetAccessor: ast.isGetAccessorDeclaration,
@@ -155,14 +181,35 @@ export function createClassicTypeScript(
     ),
   };
 
+  const assertSupported = () => {
+    if (unsupported) {
+      throw unsupported;
+    }
+  };
   return {
     namespace,
-    createProgram: (project) => createProgram(modules, project, strict),
-    assertSupported: () => {
-      if (unsupported) {
-        throw unsupported;
-      }
-    },
+    createProgram: (project, session) =>
+      strict('program', {
+        ...createProgram(modules, project, session, strict),
+        typescript: { ...namespace, ...createPrinting(session) },
+        assertSupported,
+      }),
+    assertSupported,
+  };
+}
+
+/** TypeScript 7 prints in the compiler process, and needs no file for it. */
+function createPrinting(session?: NativePluginSession) {
+  return {
+    NewLineKind: {},
+    EmitHint: {},
+    ScriptTarget: {},
+    ScriptKind: {},
+    createSourceFile: () => undefined,
+    createPrinter: () => ({
+      printNode: (_hint: unknown, node: unknown) =>
+        session!.printer.printNode(node),
+    }),
   };
 }
 
@@ -238,6 +285,17 @@ function createFactory({ factory, SyntaxKind }: any): any {
         toName(name),
         reference,
       ),
+    createExportAssignment: (
+      modifiers: any,
+      isExportEquals: boolean | undefined,
+      expression: any,
+    ) =>
+      factory.createExportAssignment(
+        modifiers,
+        isExportEquals,
+        undefined,
+        expression,
+      ),
     createImportClause: (isTypeOnly: boolean, name: any, bindings: any) =>
       factory.createImportClause(
         isTypeOnly ? SyntaxKind.TypeKeyword : undefined,
@@ -306,14 +364,20 @@ function findProperty(prototype: any, name: string) {
 function createProgram(
   modules: NativePluginModules,
   project: any,
+  session: NativePluginSession | undefined,
   strict: Strict,
-): ClassicProgram {
+): Omit<ClassicProgram, 'typescript' | 'assertSupported'> {
   const { ast } = modules;
   const { program } = project;
-  const answers = new CompilerAnswers(modules, program, project.checker);
+  const answers = new CompilerAnswers(
+    modules,
+    program,
+    project.checker,
+    session,
+  );
   const checker = createTypeChecker(modules, project, answers, strict);
   const files = new Map<string, any>();
-  return strict('program', {
+  return {
     getCompilerOptions: () => program.getCompilerOptions(),
     getTypeChecker: () => checker,
     getSourceFile: (fileName) => {
@@ -337,7 +401,10 @@ function createProgram(
       const options = program.getCompilerOptions();
       answers.prefetch(fileNames, (name) => hasNodeFormat(options, name));
     },
-  });
+    getSourceFileNames: () => program.getSourceFileNames(),
+    getSemanticDiagnostics: ({ fileName }) =>
+      program.getSemanticDiagnostics([fileName]),
+  };
 }
 
 /**
@@ -416,6 +483,19 @@ function createTypeChecker(
         this,
         'declarations',
         this.native.declarations.map((item: any) => item.resolve(project)),
+      );
+    }
+    /**
+     * TypeScript 6 sets it when the checker finds a symbol by its name and
+     * the symbol is not a global one. Plugins only ask about the type of a
+     * property, to know a type that its file declares but does not export.
+     */
+    get isReferenced() {
+      const [declaration] = this.declarations;
+      return (
+        !!declaration?.name &&
+        !this.parent &&
+        !!declaration.getSourceFile().externalModuleIndicator
       );
     }
     getName() {
@@ -613,8 +693,11 @@ function createTypeChecker(
     },
     getTypeFromTypeNode: (node: any) =>
       wrapTypeOfNode(answers.get('getTypeFromTypeNode', node, node), node),
-    getSymbolAtLocation: (node: any) =>
-      wrapSymbol(answers.get('getSymbolAtLocation', node, node)),
+    getSymbolAtLocation: (node: any) => {
+      // A plugin also asks about a file it has edited.
+      const parsed = ast.getOriginalNode(node);
+      return wrapSymbol(answers.get('getSymbolAtLocation', parsed, parsed));
+    },
     getAliasedSymbol: (symbol: ClassicSymbol) =>
       wrapSymbol(
         answers.get('getAliasedSymbol', symbol.native.id, symbol.native),
@@ -635,6 +718,8 @@ function createTypeChecker(
       const info = answers.getIndexInfo(type.native, kind);
       return info && { ...info, type: wrapType(info.valueType) };
     },
+    getExportsOfModule: (symbol: ClassicSymbol) =>
+      checker.getExportsOfModule(symbol.native).map(wrapSymbol),
     getConstantValue: (node: any) => checker.getConstantValue(node),
     typeToString: (type: ClassicType, node?: any, flags?: number) =>
       node

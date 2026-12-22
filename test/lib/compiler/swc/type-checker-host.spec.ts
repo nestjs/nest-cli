@@ -765,6 +765,30 @@ describe('TypeCheckerHost', () => {
       expect(loader.closeNativeApi).toHaveBeenCalled();
     });
 
+    it.each([
+      [true, 2],
+      [false, 1],
+    ])(
+      'reads the sources again only if metadata was written (%s)',
+      (written, snapshots) => {
+        setup();
+        const createSnapshot = vi.fn(() => snapshot);
+        loader.loadNativeApi.mockReturnValue({ createSnapshot });
+        const classicProgram = {};
+        vi.spyOn(
+          typeCheckerHost as any,
+          'createClassicProgram',
+        ).mockReturnValue(classicProgram);
+        const onProgramInit = vi.fn(() => written);
+
+        typeCheckerHost.run('tsconfig.json', { onProgramInit });
+
+        expect(onProgramInit).toHaveBeenCalledWith(classicProgram);
+        expect(createSnapshot).toHaveBeenCalledTimes(snapshots);
+        expect(snapshot.dispose).toHaveBeenCalledTimes(snapshots);
+      },
+    );
+
     it('throws with the error count, after releasing the session', () => {
       setup([{ code: 2322, category: 1 }]);
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
