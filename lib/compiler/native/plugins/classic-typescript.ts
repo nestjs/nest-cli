@@ -1,4 +1,6 @@
 import { CLI_ERRORS } from '../../../ui/index.js';
+import { requiresExplicitImportExtensions } from '../../helpers/requires-explicit-import-extensions.js';
+import { CompilerAnswers } from './compiler-answers.js';
 
 /**
  * The part of the classic compiler API that `@nestjs/swagger` and
@@ -17,12 +19,16 @@ import { CLI_ERRORS } from '../../../ui/index.js';
 export interface NativePluginModules {
   api: any;
   ast: any;
+  /** Sends the requests of many generators to the compiler process at once. */
+  batch?(requests: ReadonlyArray<Generator<any, any, any>>): void;
 }
 
 export interface ClassicProgram {
   getCompilerOptions(): Record<string, any>;
   getTypeChecker(): any;
   getSourceFile(fileName: string): any;
+  /** Fetches what plugins are going to ask about these files. */
+  prefetch(fileNames: readonly string[]): void;
 }
 
 export interface ClassicTypeScript {
@@ -53,11 +59,6 @@ const METADATA_ONLY = [
 
 /** Plugins compare this with versions they no longer support. */
 const CLASSIC_VERSION = '6.0';
-
-const MODULE_NODE16 = 100;
-const MODULE_NODENEXT = 199;
-const MODULE_RESOLUTION_NODE16 = 3;
-const MODULE_RESOLUTION_NODENEXT = 99;
 
 export function createClassicTypeScript(
   modules: NativePluginModules,
@@ -303,12 +304,14 @@ function findProperty(prototype: any, name: string) {
 }
 
 function createProgram(
-  { api, ast }: NativePluginModules,
+  modules: NativePluginModules,
   project: any,
   strict: Strict,
 ): ClassicProgram {
+  const { ast } = modules;
   const { program } = project;
-  const checker = createTypeChecker({ api, ast }, project, strict);
+  const answers = new CompilerAnswers(modules, program, project.checker);
+  const checker = createTypeChecker(modules, project, answers, strict);
   const files = new Map<string, any>();
   return strict('program', {
     getCompilerOptions: () => program.getCompilerOptions(),
@@ -330,6 +333,10 @@ function createProgram(
       }
       return files.get(fileName);
     },
+    prefetch: (fileNames) => {
+      const options = program.getCompilerOptions();
+      answers.prefetch(fileNames, (name) => hasNodeFormat(options, name));
+    },
   });
 }
 
@@ -341,20 +348,21 @@ function getImpliedNodeFormat(
   program: any,
   fileName: string,
 ): number | undefined {
-  const { module, moduleResolution } = program.getCompilerOptions();
-  const usesPackageJson =
-    moduleResolution === undefined
-      ? module >= MODULE_NODE16 && module <= MODULE_NODENEXT
-      : moduleResolution >= MODULE_RESOLUTION_NODE16 &&
-        moduleResolution <= MODULE_RESOLUTION_NODENEXT;
-  return usesPackageJson || /\.[cm]ts$/.test(fileName)
+  return hasNodeFormat(program.getCompilerOptions(), fileName)
     ? program.getSourceFileMetadata(fileName)?.impliedNodeFormat || undefined
     : undefined;
+}
+
+function hasNodeFormat(options: any, fileName: string): boolean {
+  return (
+    requiresExplicitImportExtensions(options) || /\.[cm]ts$/.test(fileName)
+  );
 }
 
 function createTypeChecker(
   { api, ast }: NativePluginModules,
   project: any,
+  answers: CompilerAnswers,
   strict: Strict,
 ) {
   const { checker } = project;
@@ -364,7 +372,6 @@ function createTypeChecker(
   const types = new Map<number, ClassicType>();
   const symbols = new Map<number, ClassicSymbol>();
   const typesOfNodes = new WeakMap<object, ClassicType>();
-  const typeTexts = new Map<string, string>();
 
   const wrapType = (type: any): ClassicType =>
     type &&
@@ -459,7 +466,9 @@ function createTypeChecker(
         this,
         'typeArguments',
         this.objectFlags & ObjectFlags.Reference
-          ? checker.getTypeArguments(this.native).map(wrapType)
+          ? answers
+              .get('getTypeArguments', this.native.id, this.native)
+              .map(wrapType)
           : undefined,
       );
     }
@@ -596,39 +605,41 @@ function createTypeChecker(
       if (!node) {
         // A property without a type annotation. TypeScript 6 gives its error
         // type for no node, which is "any" to plugins.
-        return wrapType(checker.getAnyType());
+        return wrapType(answers.get('getAnyType', undefined));
       }
       return getOrCreate(typesOfNodes, node, () =>
-        wrapTypeOfNode(checker.getTypeAtLocation(node), node),
+        wrapTypeOfNode(answers.get('getTypeAtLocation', node, node), node),
       );
     },
     getTypeFromTypeNode: (node: any) =>
-      wrapTypeOfNode(checker.getTypeFromTypeNode(node), node),
+      wrapTypeOfNode(answers.get('getTypeFromTypeNode', node, node), node),
     getSymbolAtLocation: (node: any) =>
-      wrapSymbol(checker.getSymbolAtLocation(node)),
+      wrapSymbol(answers.get('getSymbolAtLocation', node, node)),
     getAliasedSymbol: (symbol: ClassicSymbol) =>
-      wrapSymbol(checker.getAliasedSymbol(symbol.native)),
+      wrapSymbol(
+        answers.get('getAliasedSymbol', symbol.native.id, symbol.native),
+      ),
     getDeclaredTypeOfSymbol: (symbol: ClassicSymbol) =>
-      wrapType(checker.getDeclaredTypeOfSymbol(symbol.native)),
+      wrapType(
+        answers.get('getDeclaredTypeOfSymbol', symbol.native.id, symbol.native),
+      ),
     getSignatureFromDeclaration: (node: any) =>
-      checker.getSignatureFromDeclaration(node),
+      answers.get('getSignatureFromDeclaration', node, node),
     getReturnTypeOfSignature: (signature: any) =>
-      wrapType(checker.getReturnTypeOfSignature(signature)),
+      wrapType(answers.get('getReturnTypeOfSignature', signature, signature)),
     getNonNullableType: (type: ClassicType) =>
-      wrapType(checker.getNonNullableType(type.native)),
+      wrapType(answers.get('getNonNullableType', type.native.id, type.native)),
     getApparentType: (type: ClassicType) =>
-      wrapType(checker.getApparentType(type.native)),
+      wrapType(answers.get('getApparentType', type.native.id, type.native)),
     getIndexInfoOfType: (type: ClassicType, kind: number) => {
-      const info = checker.getIndexInfoOfType(type.native, kind);
+      const info = answers.getIndexInfo(type.native, kind);
       return info && { ...info, type: wrapType(info.valueType) };
     },
     getConstantValue: (node: any) => checker.getConstantValue(node),
     typeToString: (type: ClassicType, node?: any, flags?: number) =>
       node
         ? checker.typeToString(type.native, node, flags)
-        : getOrCreate(typeTexts, `${type.native.id}:${flags}`, () =>
-            checker.typeToString(type.native, undefined, flags),
-          ),
+        : answers.getTypeText(type.native, flags),
   });
   return typeChecker;
 }

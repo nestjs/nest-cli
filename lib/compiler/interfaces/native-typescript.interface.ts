@@ -162,6 +162,8 @@ export interface NativeApi extends NativeFormatDiagnosticsHost {
     compilerOptions: NativeCompilerOptions,
     options?: NativeCreateProgramOptions,
   ): NativeProgram;
+  /** Sends the requests of all generators together. */
+  batch(...requests: Array<Generator<any, any, any>>): unknown[];
   close(): void;
 }
 

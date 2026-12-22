@@ -9,6 +9,7 @@ import { NativePluginEmitter } from '../../../../lib/compiler/native/native-plug
 describe('NativePluginEmitter', () => {
   const sources: Record<string, string> = {};
   let visited: string[];
+  let prefetched: string[];
   let fileSystems: Array<Array<[string, string]>>;
   let options: Record<string, unknown>;
   let emitter: NativePluginEmitter;
@@ -50,6 +51,7 @@ describe('NativePluginEmitter', () => {
     file.replace('/src/', '/dist/').replace('.ts', '.js');
   const emit = (files = Object.keys(sources)) => {
     visited = [];
+    prefetched = [];
     const outputs = files.map((file) => [
       toOutput(file),
       { text: 'plain', sourceFileName: file },
@@ -94,6 +96,7 @@ describe('NativePluginEmitter', () => {
         createProgram: () => ({
           getCompilerOptions: () => options,
           getSourceFile: parse,
+          prefetch: (files: string[]) => prefetched.push(...files),
         }),
       } as any,
       {
@@ -123,6 +126,7 @@ describe('NativePluginEmitter', () => {
       '/dist/kind.js': 'plain',
     });
     expect(visited).toEqual(['/src/b.dto.ts']);
+    expect(prefetched).toEqual(['/src/b.dto.ts']);
   });
 
   it('shows plugins the path an alias stands for', () => {

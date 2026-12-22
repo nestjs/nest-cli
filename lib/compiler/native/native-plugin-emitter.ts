@@ -96,10 +96,11 @@ export class NativePluginEmitter {
       (hook(program as any) as any)(context),
     );
     const resolveAlias = createNativePathAliasResolver(options);
-    for (const file of files) {
-      if (!isTransformed(file, transformers)) {
-        continue;
-      }
+    const transformedFiles = [...files].filter((file) =>
+      isTransformed(file, transformers),
+    );
+    program.prefetch(transformedFiles);
+    for (const file of transformedFiles) {
       const sourceFile = program.getSourceFile(file);
       const restoreAliases = resolveAlias
         ? replaceAliases(sourceFile, (alias) => resolveAlias(file, alias))

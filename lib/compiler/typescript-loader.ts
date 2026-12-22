@@ -6,6 +6,7 @@ import {
   NativeScannerModule,
   NativeTypeScriptModule,
 } from './interfaces/native-typescript.interface.js';
+import type { NativePluginModules } from './native/plugins/classic-typescript.js';
 
 const require = createRequire(import.meta.url);
 
@@ -151,12 +152,17 @@ export class TypeScriptBinaryLoader {
   }
 
   /** What compiler plugins need from TypeScript 7 besides `sync`. */
-  public loadNativePluginModules(): { api: any; ast: any; fs: any } {
+  public loadNativePluginModules(): NativePluginModules & { fs: any } {
     const api = this.getNativeModule();
     const [packageName] = this.nativeEntryPoint!.split('/sync');
     const load = (name: string) =>
       require(this.resolveFromProject(`${packageName}/${name}`));
-    return { api, ast: load('ast'), fs: load('fs') };
+    return {
+      api,
+      ast: load('ast'),
+      fs: load('fs'),
+      batch: (requests) => this.loadNativeApi().batch(...requests),
+    };
   }
 
   /** Returns `typescript/ast` of the same installation as the native API. */
