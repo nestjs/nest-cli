@@ -204,6 +204,23 @@ describe('NativeCompiler (tsc builder on TypeScript 7.1+)', () => {
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
+  it('writes the other files when the declarations of one have an error', () => {
+    const compiler = buildCompiler({
+      options: { declaration: true },
+      diagnostics: { declaration: [{ code: 4094, category: ERROR }] },
+    });
+    const { outputFiles } = program.emitToString();
+    program.emitToString.mockReturnValue({
+      emitSkipped: true,
+      diagnostics: [],
+      outputFiles,
+    });
+    run(compiler);
+
+    expect(existsSync(join(outDir, 'main.js'))).toBe(true);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
   it('reports an error that several phases find only once', () => {
     const redeclared = { code: 2451, category: ERROR };
     const exported = { code: 4094, category: ERROR };
