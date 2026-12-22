@@ -3,6 +3,7 @@ import * as ts from 'typescript';
 import { CLI_ERRORS } from '../ui/index.js';
 import {
   NativeApi,
+  NativeScannerModule,
   NativeTypeScriptModule,
 } from './interfaces/native-typescript.interface.js';
 
@@ -156,6 +157,13 @@ export class TypeScriptBinaryLoader {
     const load = (name: string) =>
       require(this.resolveFromProject(`${packageName}/${name}`));
     return { api, ast: load('ast'), fs: load('fs') };
+  }
+
+  /** Returns `typescript/ast` of the same installation as the native API. */
+  public loadNativeScanner(): NativeScannerModule {
+    this.getNativeModule();
+    const entryPoint = this.nativeEntryPoint!.replace(/sync$/, 'ast');
+    return require(this.resolveFromProject(entryPoint));
   }
 
   /**

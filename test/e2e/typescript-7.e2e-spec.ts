@@ -99,6 +99,50 @@ describe('Build Command with TypeScript 7 (e2e)', () => {
     }
   });
 
+  it('rewrites "paths" aliases in imports only, and prints paths relative to the working directory', (ctx) => {
+    if (!supported) {
+      return ctx.skip();
+    }
+    const configPath = path.join(appPath, 'config', 'tsconfig.json');
+    writeFileContent(
+      configPath,
+      JSON.stringify({
+        extends: '../tsconfig.json',
+        compilerOptions: {
+          rootDir: '../src',
+          outDir: '../dist',
+          paths: { '@alias/*': ['../src/*'] },
+        },
+        include: ['../src'],
+      }),
+    );
+    const file = path.join(appPath, 'src', 'aliased.ts');
+    const text = "import { AppService } from '@alias/app.service.js';";
+    writeFileContent(
+      file,
+      `${text}\nexport const text = ${JSON.stringify(text)};\nexport const service = new AppService();\n`,
+    );
+    try {
+      runNest('build --path config/tsconfig.json', appPath);
+      const output = readFileContent(path.join(appPath, 'dist', 'aliased.js'));
+      expect(output).toMatch(/["']\.\/app\.service(\.js)?["']/);
+      expect(output).toContain(JSON.stringify(text));
+
+      writeFileContent(file, 'export const bad: number = "x";\n');
+      const { stderr } = runNestRaw(
+        'build --path config/tsconfig.json',
+        appPath,
+      );
+      expect(stderr.replace(/\x1b\[\d+m/g, '')).toContain(
+        'src/aliased.ts:1:14',
+      );
+      expect(stderr).not.toContain('../src/aliased.ts');
+    } finally {
+      fs.rmSync(file, { force: true });
+      fs.rmSync(path.dirname(configPath), { recursive: true, force: true });
+    }
+  });
+
   it('rejects the webpack builder before ts-loader crashes', (ctx) => {
     if (!supported) {
       return ctx.skip();

@@ -92,6 +92,10 @@ export class NativeWatchSession {
   private readonly pendingChanges = new Map<string, FileChangeKind>();
   /** Files saved before the watcher was ready; others may be gone since. */
   private readonly missedChanges = new Set<string>();
+  /** Packages were installed: an import may resolve to something else. */
+  private packagesChanged = false;
+  /** What the program reads outside the working directory. */
+  private readonly outsideFiles = new Set<string>();
   /** Every output this session produced, with the text it has on disk. */
   private readonly writtenOutputs = new Map<string, string>();
   /**
@@ -130,7 +134,12 @@ export class NativeWatchSession {
       isIgnored: (path) => isIgnoredPath(path, outDir),
       onChange: (kind, path) => this.onFileChange(kind, path),
       onMissedChange: (path) => this.onMissedChange(path),
+      onInstall: () => {
+        this.packagesChanged = true;
+        this.scheduleFlush();
+      },
     });
+    this.watchOutsideFiles();
 
     if (this.options.manualRestart) {
       this.listenForManualRestart();
@@ -185,15 +194,16 @@ export class NativeWatchSession {
   private flush() {
     const fileNotifications = this.takePendingChanges();
     try {
-      this.options.pluginEmitter?.invalidate(fileNotifications);
       this.notify(fileNotifications);
       const project = this.snapshot!.getConfiguredProject(
         this.options.configPath,
       );
       if (project && !project.dirty) {
-        // Nothing the program read has changed.
+        // Nothing the program read has changed. The plugin outputs stay
+        // valid too, even when the app writes a `.json` file on every start.
         return;
       }
+      this.options.pluginEmitter?.invalidate(fileNotifications);
       // Unlike the classic watch compiler, a rebuild that starts does not
       // invalidate a restart `onSuccess` scheduled: outputs are written in the
       // same tick the build finishes, so a delayed restart can never land on
@@ -208,10 +218,38 @@ export class NativeWatchSession {
           ? { ensurePrograms: [project.id] }
           : { openProjects: [this.options.configPath] },
       );
+      this.watchOutsideFiles();
       this.build();
     } catch (err) {
       this.reportFailure(err);
     }
+  }
+
+  /**
+   * The watcher covers the working directory. A program can also read a shared
+   * package of the workspace, or a tsconfig further up.
+   */
+  private watchOutsideFiles() {
+    const { configPath } = this.options;
+    const project = this.snapshot!.getConfiguredProject(configPath);
+    const program = project && this.snapshot!.getProgram(project.id);
+    if (!program) {
+      return;
+    }
+    const root = resolve(process.cwd()) + sep;
+    const files = [
+      ...program.getSourceFileNames(),
+      ...program.getConfigFileNames(),
+    ]
+      .map((file) => resolve(file))
+      .filter(
+        (file) =>
+          !file.startsWith(root) &&
+          !this.outsideFiles.has(file) &&
+          !isIgnoredPath(file, this.options.outDir),
+      );
+    files.forEach((file) => this.outsideFiles.add(file));
+    this.fileWatcher?.add(files);
   }
 
   private listenForManualRestart() {
@@ -330,11 +368,12 @@ export class NativeWatchSession {
       notifications[kind].push(file);
     }
     this.pendingChanges.clear();
-    if (this.missedChanges.size === 0) {
+    if (this.missedChanges.size === 0 && !this.packagesChanged) {
       return notifications;
     }
     notifications.created.push(...this.missedChanges);
     this.missedChanges.clear();
+    this.packagesChanged = false;
     return { ...notifications, invalidateAll: true };
   }
 

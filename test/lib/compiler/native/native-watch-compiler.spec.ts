@@ -20,6 +20,7 @@ import {
   watchSources,
 } from '../../../../lib/compiler/native/source-watcher.js';
 import { Configuration } from '../../../../lib/configuration/index.js';
+import { loadFakeScanner } from './fake-scanner.js';
 
 vi.mock('../../../../lib/compiler/native/source-watcher.js', () => ({
   watchSources: vi.fn(),
@@ -52,6 +53,7 @@ function createFakeSession(outDir: string) {
     getCompilerOptions: () => state.options,
     getConfigFileParsingDiagnostics: () => state.configParse,
     getConfigFileNames: (): string[] => [],
+    getSourceFileNames: (): string[] => [],
     getGlobalDiagnostics: () => [],
     getSyntacticDiagnostics: () => [],
     getBindDiagnostics: () => [],
@@ -109,6 +111,8 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
   let typescriptLoader: Record<string, any>;
   let emitChange: (kind: FileChangeKind, path: string) => void;
   let emitMissedChange: (path: string) => void;
+  let emitInstall: () => void;
+  let watcherAdd: ReturnType<typeof vi.fn>;
   let watcherClose: ReturnType<typeof vi.fn>;
   let onSuccess: ReturnType<typeof vi.fn>;
   let onBuildInvalidated: ReturnType<typeof vi.fn>;
@@ -137,10 +141,14 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
       getNativeModule: () => ({
         DiagnosticCategory: { Warning: WARNING, Error: ERROR },
         formatDiagnosticsWithColorAndContext: vi.fn(() => 'formatted'),
+        sortAndDeduplicateDiagnostics: (items: unknown[]) => [
+          ...new Set(items),
+        ],
       }),
       loadNativeApi: vi.fn(() => session.api),
       closeNativeApi: vi.fn(),
       loadForPlugins: () => ({ tsBinary: ts }),
+      loadNativeScanner: loadFakeScanner,
     };
     const tsConfigProvider = {
       getByConfigFilename: vi.fn(() => ({
@@ -150,6 +158,7 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
         configFileParsingDiagnostics: [],
       })),
     };
+    watcherAdd = vi.fn();
     watcherClose = vi.fn();
     compiler = new NativeWatchCompiler(
       { load: vi.fn() } as any,
@@ -159,7 +168,8 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
     vi.mocked(watchSources).mockImplementation((options) => {
       emitChange = options.onChange;
       emitMissedChange = options.onMissedChange;
-      return { close: watcherClose };
+      emitInstall = options.onInstall;
+      return { add: watcherAdd, close: watcherClose };
     });
     onSuccess = vi.fn();
     onBuildInvalidated = vi.fn();
@@ -535,6 +545,62 @@ describe('NativeWatchCompiler (tsc builder, watch mode, TypeScript 7.1+)', () =>
     expect(readFileSync(main, 'utf8')).toBe('v2');
     expect(onSuccess).toHaveBeenCalledTimes(2);
     expect(session.program.emitToString).not.toHaveBeenCalled();
+  });
+
+  it('keeps the plugin outputs when a file the program never read changes', () => {
+    vi.spyOn(PluginEmitter.prototype, 'emit').mockReturnValue({});
+    const invalidate = vi.spyOn(PluginEmitter.prototype, 'invalidate');
+    session.state.dirtyOn = () => false;
+    configuration.compilerOptions.plugins = ['other-plugin'];
+    try {
+      start();
+    } finally {
+      configuration.compilerOptions.plugins = [];
+    }
+    // Written by the app itself, such as its OpenAPI document.
+    emitChange('changed', join(dir, 'swagger-spec.json'));
+    settle();
+
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('watches what the program reads outside the working directory, once', () => {
+    vi.spyOn(process, 'cwd').mockReturnValue(join(dir, 'apps/api'));
+    session.program.getConfigFileNames = () => [
+      join(dir, 'apps/api/tsconfig.json'),
+      join(dir, 'tsconfig.base.json'),
+    ];
+    session.program.getSourceFileNames = () => [
+      join(dir, 'apps/api/src/main.ts'),
+      join(dir, 'packages/shared/src/index.ts'),
+      join(dir, 'node_modules/rxjs/index.d.ts'),
+    ];
+    start();
+    expect(watcherAdd).toHaveBeenLastCalledWith([
+      join(dir, 'packages/shared/src/index.ts'),
+      join(dir, 'tsconfig.base.json'),
+    ]);
+
+    emitChange('changed', join(dir, 'apps/api/src/main.ts'));
+    settle();
+    expect(watcherAdd).toHaveBeenLastCalledWith([]);
+  });
+
+  it('resolves every import again after packages were installed', () => {
+    start();
+    emitInstall();
+    settle();
+
+    expect(session.updates[0]).toEqual({
+      fileNotifications: { invalidateAll: true },
+    });
+    expect(session.updates.at(-1)).toEqual({ ensurePrograms: ['project'] });
+
+    emitChange('changed', join(dir, 'src/main.ts'));
+    settle();
+    expect(
+      session.updates.filter((u) => u.fileNotifications?.invalidateAll),
+    ).toHaveLength(1);
   });
 
   describe('check-only (type checker of the swc and rspack builders)', () => {

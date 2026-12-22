@@ -229,6 +229,58 @@ describe('Watch mode with TypeScript 7 (e2e)', () => {
     }
   });
 
+  it('build --watch notices files outside the working directory and installed packages', async (ctx) => {
+    if (!supported) {
+      return ctx.skip();
+    }
+    const shared = path.join(tmpDir, 'shared', 'options.d.ts');
+    const usesShared = path.join(appPath, 'src', 'bad.ts');
+    const packages = path.join(appPath, 'node_modules');
+    writeFileContent(shared, 'export declare const option: number;\n');
+    writeFileContent(
+      usesShared,
+      "import { option } from '../../shared/options.js';\nexport const a: number = option;\n",
+    );
+    cleanDist();
+    const proc = spawnNest('build --watch', appPath);
+    try {
+      await waitFor(() => proc.output().includes('Found 0 errors'), 120_000);
+
+      writeFileContent(shared, 'export declare const option: string;\n');
+      await waitFor(() => proc.output().includes('TS2322'), 90_000);
+
+      writeFileContent(
+        usesShared,
+        "import { b } from 'late-package';\nexport const a: number = b;\n",
+      );
+      await waitFor(() => proc.output().includes('TS2307'), 90_000);
+
+      writeFileContent(
+        path.join(packages, 'late-package', 'package.json'),
+        JSON.stringify({ name: 'late-package', types: 'index.d.ts' }),
+      );
+      writeFileContent(
+        path.join(packages, 'late-package', 'index.d.ts'),
+        'export declare const b: number;\n',
+      );
+      const record = path.join(packages, '.package-lock.json');
+      writeFileContent(record, readFileContent(record));
+      // The first build had none either.
+      await waitFor(
+        () => (proc.output().match(/Found 0 errors/g) ?? []).length === 2,
+        90_000,
+      );
+      expect(proc.child.exitCode).toBeNull();
+    } finally {
+      proc.kill();
+      restoreFiles();
+      fs.rmSync(path.join(packages, 'late-package'), {
+        recursive: true,
+        force: true,
+      });
+    }
+  });
+
   it('build --watch survives deleting a source file nothing imports', async (ctx) => {
     if (!supported) {
       return ctx.skip();
