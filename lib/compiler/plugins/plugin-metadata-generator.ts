@@ -273,12 +273,7 @@ export class PluginMetadataGenerator {
     // runtime under nodenext. When the consuming project uses an ESM-style
     // resolver, rewrite both the metadata import call expressions and the
     // typeImports map values to include the `.js` extension. See #3364.
-    if (
-      requiresExplicitImportExtensions(
-        programRef.getCompilerOptions(),
-        this.tsBinary,
-      )
-    ) {
+    if (requiresExplicitImportExtensions(programRef.getCompilerOptions())) {
       rewriteCollectedMetadataForNodeNext(collectedMetadata, this.tsBinary);
       for (const key of Object.keys(typeImports)) {
         typeImports[key] = rewriteAsyncImportString(typeImports[key]);

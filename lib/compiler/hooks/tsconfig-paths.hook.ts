@@ -61,7 +61,7 @@ export function tsconfigPathsBeforeHookFactory(
   tsBinary: typeof ts = new TypeScriptBinaryLoader().load(),
 ) {
   const resolveAlias = createPathAliasResolver(compilerOptions, {
-    esm: requiresExplicitImportExtensions(compilerOptions, tsBinary),
+    esm: requiresExplicitImportExtensions(compilerOptions),
     jsxPreserve: compilerOptions.jsx === tsBinary.JsxEmit.Preserve,
   });
 
