@@ -78,7 +78,8 @@ export function checkAndEmit(
   }
   const output = program.emitToString();
   diagnostics.push(...output.diagnostics);
-  if (output.emitSkipped) {
+  // Also set when only the declarations of a file with an error are left out.
+  if (output.emitSkipped && output.outputFiles.size === 0) {
     return { diagnostics };
   }
   const rewriteAliases = createPathAliasRewriter(options, () =>
