@@ -25,6 +25,8 @@ describe('NativePluginEmitter', () => {
     node.imports = node.statements.flatMap((item: any) =>
       item.moduleSpecifier ? [item.moduleSpecifier] : [],
     );
+    node.externalModuleIndicator = !sources[file].startsWith('type ');
+    node.moduleAugmentations = node.statements.filter(ts.isModuleDeclaration);
     return node;
   };
   const program = {
@@ -161,6 +163,20 @@ describe('NativePluginEmitter', () => {
     emitter.invalidate({ created: ['/src/c.ts'] });
     emit();
     expect(visited).toHaveLength(2);
+  });
+
+  it.each([
+    ['a script', "type Kind = 'a';"],
+    ['"declare global"', "declare global { type Kind = 'a'; }"],
+    ['an augmented module', "declare module './a' { type Kind = 'a'; }"],
+  ])('runs the plugins again for every file when %s changes', (_, text) => {
+    sources['/src/types.ts'] = text;
+    emit();
+    sources['/src/types.ts'] = text.replace("'a'", "'b'");
+    emitter.invalidate({ changed: ['/src/types.ts'] });
+    emit();
+
+    expect(visited).toEqual(['/src/a.dto.ts', '/src/b.dto.ts']);
   });
 
   it('emits only those files again', () => {

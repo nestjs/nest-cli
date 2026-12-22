@@ -74,12 +74,20 @@ export interface NativeProgram extends NativeFormatDiagnosticsHost {
   /** JavaScript or declarations of single files, whatever the options say. */
   getJavaScriptEmit(files: readonly string[]): NativeEmitOutput;
   getDeclarationEmit(files: readonly string[]): NativeEmitOutput;
-  getSourceFile(file: string): { imports: readonly unknown[] } | undefined;
+  getSourceFile(file: string): NativeSourceFile | undefined;
   getResolvedModuleFromModuleSpecifier(
     specifier: unknown,
     file: string,
   ): { resolvedFileName: string } | undefined;
   dispose(): void;
+}
+
+export interface NativeSourceFile {
+  imports: readonly unknown[];
+  /** What makes the file a module; absent for a script. */
+  externalModuleIndicator?: unknown;
+  /** `declare module "x"` and `declare global` inside a module. */
+  moduleAugmentations: readonly unknown[];
 }
 
 export interface NativeEmitOutput {

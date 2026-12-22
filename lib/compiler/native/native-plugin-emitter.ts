@@ -223,6 +223,10 @@ export class NativePluginEmitter {
     const changedTypes = changed.filter((file) =>
       this.haveTypesChanged(program, file),
     );
+    if (changedTypes.some((file) => affectsOtherModules(program, file))) {
+      this.outputs.clear();
+      return;
+    }
     for (const file of this.findDependents(program, files, changedTypes)) {
       this.outputs.delete(file);
     }
@@ -278,6 +282,16 @@ export class NativePluginEmitter {
     }
     return imports;
   }
+}
+
+/** Whether a file declares types that others can use without importing it. */
+function affectsOtherModules(program: NativeProgram, file: string): boolean {
+  const sourceFile = program.getSourceFile(file);
+  return (
+    !sourceFile?.externalModuleIndicator ||
+    // Also contains "declare global".
+    sourceFile.moduleAugmentations.length > 0
+  );
 }
 
 /**
