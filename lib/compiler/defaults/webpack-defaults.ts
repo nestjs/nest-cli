@@ -7,13 +7,25 @@ import type nodeExternals from 'webpack-node-externals';
 import { defaultTsconfigFilename } from '../../configuration/defaults.js';
 import { appendTsExtension } from '../helpers/append-extension.js';
 import { MultiNestCompilerPlugins } from '../plugins/plugins-loader.js';
+import { TypeScriptBinaryLoader } from '../typescript-loader.js';
+import type { NativeWebpackPlugins } from '../webpack/native-webpack-plugins.js';
 import { isMissingLazyImport } from './lazy-imports.js';
 
 const require = createRequire(import.meta.url);
 
-// ts-loader 10 requires TypeScript 7 and no longer supports getCustomTransformers.
-export const WEBPACK_INSTALL_COMMAND =
-  'npm install --save-dev webpack webpack-node-externals tsconfig-paths-webpack-plugin ts-loader@9 fork-ts-checker-webpack-plugin';
+const WEBPACK_PACKAGES =
+  'npm install --save-dev webpack webpack-node-externals tsconfig-paths-webpack-plugin';
+
+/**
+ * ts-loader 9 needs TypeScript 6, and ts-loader 10 needs TypeScript 7. The
+ * latter also checks types faster than "fork-ts-checker-webpack-plugin", which
+ * does not support TypeScript 7.
+ */
+export function getWebpackInstallCommand(): string {
+  return new TypeScriptBinaryLoader().isNativeApiRequired()
+    ? `${WEBPACK_PACKAGES} ts-loader@10`
+    : `${WEBPACK_PACKAGES} ts-loader@9 fork-ts-checker-webpack-plugin`;
+}
 
 /**
  * Wraps a `require` of an optional webpack dependency so a missing package
@@ -39,7 +51,7 @@ function withInstallAdvice<T>(load: () => T): T {
       e?.message?.match?.(/Cannot find.*?'([^']+)'/)?.[1] ?? 'webpack';
     throw new Error(
       `The "${pkg}" package is required when using the webpack compiler but could not be found. ` +
-        `Please install it:\n\n  ${WEBPACK_INSTALL_COMMAND}\n`,
+        `Please install it:\n\n  ${getWebpackInstallCommand()}\n`,
       { cause: e },
     );
   }
@@ -73,6 +85,7 @@ export const webpackDefaultsFactory = (
   isDebugEnabled = false,
   tsConfigFile = defaultTsconfigFilename,
   plugins: MultiNestCompilerPlugins,
+  native?: { plugins?: NativeWebpackPlugins },
 ): webpack.Configuration => {
   const {
     webpack: wp,
@@ -81,6 +94,41 @@ export const webpackDefaultsFactory = (
   } = loadWebpackDeps();
 
   const isPluginRegistered = isAnyPluginRegistered(plugins);
+  const tsRule: webpack.RuleSetRule = {
+    test: /.tsx?$/,
+    use: [
+      {
+        loader: 'ts-loader',
+        options: native
+          ? {
+              configFile: tsConfigFile,
+              // As with ts-loader 9, which only writes declarations if there
+              // are plugins.
+              ...(native.plugins
+                ? {}
+                : {
+                    compilerOptions: {
+                      declaration: false,
+                      declarationMap: false,
+                      composite: false,
+                    },
+                  }),
+            }
+          : {
+              transpileOnly: !isPluginRegistered,
+              configFile: tsConfigFile,
+              getCustomTransformers: (program: any) => ({
+                before: plugins.beforeHooks.map((hook: any) => hook(program)),
+                after: plugins.afterHooks.map((hook: any) => hook(program)),
+                afterDeclarations: plugins.afterDeclarationsHooks.map(
+                  (hook: any) => hook(program),
+                ),
+              }),
+            },
+      },
+    ],
+    exclude: /node_modules/,
+  };
   const webpackConfiguration: webpack.Configuration = {
     entry: appendTsExtension(join(sourceRoot, entryFilename)),
     devtool: isDebugEnabled ? 'inline-source-map' : false,
@@ -96,28 +144,9 @@ export const webpackDefaultsFactory = (
     externals: [externals() as any],
     externalsPresets: { node: true },
     module: {
-      rules: [
-        {
-          test: /.tsx?$/,
-          use: [
-            {
-              loader: 'ts-loader',
-              options: {
-                transpileOnly: !isPluginRegistered,
-                configFile: tsConfigFile,
-                getCustomTransformers: (program: any) => ({
-                  before: plugins.beforeHooks.map((hook: any) => hook(program)),
-                  after: plugins.afterHooks.map((hook: any) => hook(program)),
-                  afterDeclarations: plugins.afterDeclarationsHooks.map(
-                    (hook: any) => hook(program),
-                  ),
-                }),
-              },
-            },
-          ],
-          exclude: /node_modules/,
-        },
-      ],
+      rules: native?.plugins
+        ? [tsRule, native.plugins.getRule(tsRule)]
+        : [tsRule],
     },
     resolve: {
       extensions: ['.tsx', '.ts', '.js'],
@@ -143,7 +172,10 @@ export const webpackDefaultsFactory = (
     ],
   };
 
-  if (!isPluginRegistered) {
+  if (native?.plugins) {
+    webpackConfiguration.plugins!.push(native.plugins);
+  }
+  if (!native && !isPluginRegistered) {
     const ForkTsCheckerWebpackPlugin = withInstallAdvice(() =>
       require('fork-ts-checker-webpack-plugin'),
     );

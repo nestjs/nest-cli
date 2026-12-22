@@ -99,7 +99,7 @@
     "@swc/cli": "^0.8.0",
     "@swc/core": "^1.15.18",
     "fork-ts-checker-webpack-plugin": "^9.1.0",
-    "ts-loader": "^9.5.4",
+    "ts-loader": "^9.5.4 || ^10.0.0",
     "tsconfig-paths-webpack-plugin": "^4.2.0",
     "typescript": "*",
     "webpack": "^5.105.4",

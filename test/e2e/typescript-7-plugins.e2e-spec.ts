@@ -10,6 +10,7 @@ import {
   removeLocalCli,
   removeTempDir,
   runNest,
+  runNestRaw,
   scaffoldAppWithDeps,
   writeFileContent,
 } from './helpers.js';
@@ -47,11 +48,15 @@ describe('Nest compiler plugins with TypeScript 7 (e2e)', () => {
     removeTempDir(tmpDir);
   });
 
-  function build(plugins: unknown[]) {
+  function configure(compilerOptions: Record<string, unknown>) {
     const configPath = path.join(appPath, 'nest-cli.json');
     const config = JSON.parse(readFileContent(configPath));
-    config.compilerOptions = { deleteOutDir: true, plugins };
+    config.compilerOptions = { deleteOutDir: true, ...compilerOptions };
     writeFileContent(configPath, JSON.stringify(config));
+  }
+
+  function build(plugins: unknown[], options = {}) {
+    configure({ ...options, plugins });
     runNest('build', appPath);
     const output = execFileSync('node', ['describe.mjs'], {
       cwd: appPath,
@@ -61,6 +66,22 @@ describe('Nest compiler plugins with TypeScript 7 (e2e)', () => {
       openapi: { components: { schemas: any }; paths: any };
       schema: string;
     };
+  }
+
+  /** Runs `task` with the TypeScript 6 of this repository in the app. */
+  function withTypeScript6<T>(task: () => T): T {
+    const installed = path.join(appPath, 'node_modules/typescript');
+    const typeScript7 = path.join(appPath, 'typescript-7');
+    fs.renameSync(installed, typeScript7);
+    try {
+      fs.cpSync(path.resolve('node_modules/typescript'), installed, {
+        recursive: true,
+      });
+      return task();
+    } finally {
+      fs.rmSync(installed, { recursive: true, force: true });
+      fs.renameSync(typeScript7, installed);
+    }
   }
 
   const introspectComments = { introspectComments: true };
@@ -80,8 +101,7 @@ describe('Nest compiler plugins with TypeScript 7 (e2e)', () => {
       }
       const result = build(plugins);
       const code = readFileContent(path.join(appPath, 'dist/cat.dto.js'));
-      // Any other plugin makes the CLI compile with TypeScript 6.
-      const expected = build([...plugins, 'no-op-plugin']);
+      const expected = withTypeScript6(() => build(plugins));
 
       expect(result).toEqual(expected);
       expect(code).toContain('_OPENAPI_METADATA_FACTORY');
@@ -99,12 +119,68 @@ describe('Nest compiler plugins with TypeScript 7 (e2e)', () => {
       expect(result.schema).toContain('friends: [CatModel!]');
     },
   );
+
+  it('generates the same metadata for the "swc" builder as TypeScript 6', () => {
+    if (!supported) {
+      return;
+    }
+    const metadataPath = path.join(appPath, 'src/metadata.ts');
+    const generate = () => {
+      configure({ builder: 'swc', typeCheck: true, plugins });
+      runNest('build', appPath);
+      const metadata = readFileContent(metadataPath);
+      fs.rmSync(metadataPath);
+      return metadata;
+    };
+
+    const metadata = generate();
+
+    expect(metadata).toContain('"CatDto"');
+    expect(metadata).toContain('"CatModel"');
+    expect(metadata).toBe(withTypeScript6(generate));
+  });
+
+  it('gives the same API description with the "webpack" builder', () => {
+    if (!supported) {
+      return;
+    }
+    convertToCjs(appPath);
+    npmInstall(
+      appPath,
+      '--save-dev ts-loader@^10 webpack webpack-node-externals tsconfig-paths-webpack-plugin',
+    );
+    removeLocalCli(appPath);
+    writeFileContent(
+      path.join(appPath, 'webpack.config.js'),
+      `module.exports = (options) => ({
+        ...options,
+        entry: { 'cat.controller': './src/cat.controller.ts', 'cat.resolver': './src/cat.resolver.ts' },
+        output: { ...options.output, filename: '[name].js' },
+      });`,
+    );
+    const expected = build(plugins);
+
+    expect(build(plugins, { builder: 'webpack' })).toEqual(expected);
+
+    const withoutPlugins = build([]);
+    expect(build([], { builder: 'webpack' })).toEqual(withoutPlugins);
+    configure({ builder: 'webpack', plugins });
+
+    // Reported where it is in the source, not in what the plugins make of it.
+    const file = path.join(appPath, 'src/owner.dto.ts');
+    const source = readFileContent(file);
+    writeFileContent(file, `${source}export const n: number = 'x';\n`);
+    const result = runNestRaw('build', appPath);
+    writeFileContent(file, source);
+
+    expect(result.exitCode).not.toBe(0);
+    expect(`${result.stdout}${result.stderr}`).toMatch(
+      /owner\.dto\.ts\(6,14\)/,
+    );
+  });
 });
 
 const FILES: Record<string, string> = {
-  'node_modules/no-op-plugin/index.js':
-    'exports.before = () => () => (file) => file;',
-
   'src/shared.ts': `
 export enum Kind { Indoor = 'indoor', Outdoor = 'outdoor' }
 export type Size = 'small' | 'large';
@@ -221,8 +297,11 @@ import { NestFactory } from '@nestjs/core';
 import { GraphQLSchemaBuilderModule, GraphQLSchemaFactory } from '@nestjs/graphql';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { printSchema } from 'graphql';
-import * as controller from './dist/cat.controller.js';
-import * as resolver from './dist/cat.resolver.js';
+import * as controllerModule from './dist/cat.controller.js';
+import * as resolverModule from './dist/cat.resolver.js';
+
+const controller = controllerModule.default ?? controllerModule;
+const resolver = resolverModule.default ?? resolverModule;
 
 class AppModule {}
 Module({
