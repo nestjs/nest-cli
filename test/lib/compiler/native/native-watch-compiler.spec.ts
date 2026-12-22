@@ -54,6 +54,7 @@ function createFakeSession(outDir: string) {
     getConfigFileParsingDiagnostics: () => state.configParse,
     getConfigFileNames: (): string[] => [],
     getSourceFileNames: (): string[] => [],
+    getProgramDiagnostics: () => [],
     getGlobalDiagnostics: () => [],
     getSyntacticDiagnostics: () => [],
     getBindDiagnostics: () => [],

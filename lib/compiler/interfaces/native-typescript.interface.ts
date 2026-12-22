@@ -60,7 +60,9 @@ export interface NativeProgram extends NativeFormatDiagnosticsHost {
   getSourceFileNames(): readonly string[];
   /** The tsconfig and the files it extends. */
   getConfigFileNames(): readonly string[];
-  /** Union of the config file parsing and program (options) diagnostics. */
+  /** Invalid compiler options, and problems with files as a whole. */
+  getProgramDiagnostics(): readonly NativeDiagnostic[];
+  /** Type errors without a file, such as a global type that is missing. */
   getGlobalDiagnostics(): readonly NativeDiagnostic[];
   getSyntacticDiagnostics(): readonly NativeDiagnostic[];
   getBindDiagnostics(): readonly NativeDiagnostic[];

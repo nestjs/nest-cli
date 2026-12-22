@@ -721,6 +721,7 @@ describe('TypeCheckerHost', () => {
       program = {
         getCompilerOptions: vi.fn(() => ({})),
         emitToString: vi.fn(),
+        getProgramDiagnostics: vi.fn(() => []),
         getGlobalDiagnostics: vi.fn(() => []),
         getSyntacticDiagnostics: vi.fn(() => []),
         getBindDiagnostics: vi.fn(() => []),
