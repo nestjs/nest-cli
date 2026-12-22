@@ -100,7 +100,7 @@ export class IncrementalBuild {
     this.files = program.getSourceFileNames();
 
     const outdated =
-      lastBuild && pending && isSameList(lastBuild.files, this.files)
+      lastBuild && pending && isSameSet(lastBuild.files, this.files)
         ? this.findOutdatedFiles(program, pending)
         : undefined;
     this.partial = !!outdated;
@@ -204,6 +204,8 @@ function getTypes(program: NativeProgram, file: string): string | undefined {
     : undefined;
 }
 
-function isSameList(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((item, index) => item === b[index]);
+/** The order can change along with the imports of a file. */
+function isSameSet(a: readonly string[], b: readonly string[]): boolean {
+  const items = new Set(a);
+  return a.length === b.length && b.every((item) => items.has(item));
 }

@@ -151,6 +151,13 @@ describe('IncrementalBuild', () => {
     ).toBeUndefined();
   });
 
+  it('does not mind files in another order', () => {
+    sources = Object.fromEntries(Object.entries(sources).reverse());
+    expect(change({ '/src/b.ts': 'export const b = 2;' })).toEqual([
+      '/src/b.ts',
+    ]);
+  });
+
   it('needs every file after a build that did not finish', () => {
     build.prepare(program, { changed: ['/src/b.ts'] });
     build.start(program);
