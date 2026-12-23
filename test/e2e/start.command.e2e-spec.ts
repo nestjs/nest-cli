@@ -126,7 +126,7 @@ it('should watch env files only after the first successful compilation', async (
   }
 });
 
-it.skipIf(process.platform === 'win32').each([true, false])(
+it.each([true, false])(
   'preserves literal application arguments when shell is %s',
   (shell) => {
     const dir = createTempDir('nest-e2e-start-args-');
@@ -152,10 +152,13 @@ it.skipIf(process.platform === 'win32').each([true, false])(
       );
       const args = [
         '{"label":"$NEST_ARGV_TEST","price":"$100"}',
-        'first\nsecond',
+        // cmd.exe ends a command at a line break
+        ...(process.platform === 'win32' ? [] : ['first\nsecond']),
         'tab\tseparated',
         'backslash\\path',
+        'C:\\trailing\\',
         'single\' and double" quote',
+        '%NEST_ARGV_TEST% & ^ | <>',
         '',
       ];
       const result = spawnSync(

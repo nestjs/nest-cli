@@ -44,6 +44,23 @@ const envFileExists = (envFilePath: string): boolean => {
   return false;
 };
 
+/**
+ * Quotes an argument for cmd.exe, the shell on Windows. Inside the quotes, a
+ * backslash stays literal unless a quote follows it, as programs split their
+ * command line (CommandLineToArgvW). Then cmd.exe's special characters, the
+ * quotes too, are escaped with `^`, so that a quote in the value doesn't end
+ * the quoting and `%NAME%` isn't expanded. cmd.exe ends a command at a line
+ * break, so a line break is still passed as `\n`.
+ */
+function quoteWindowsArgument(arg: string): string {
+  const quoted = arg
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/(\\*)"/g, '$1$1\\"')
+    .replace(/(\\*)$/, '$1$1');
+  return `"${quoted}"`.replace(/[()%!^"<>&|]/g, '^$&');
+}
+
 export class StartAction extends BuildAction {
   public async handle(context: StartCommandContext) {
     try {
@@ -389,7 +406,7 @@ export class StartAction extends BuildAction {
         // escaping shell expansion characters, quotes and backslashes.
         childProcessArgs = childProcessArgs.map((arg) =>
           process.platform === 'win32'
-            ? JSON.stringify(arg)
+            ? quoteWindowsArgument(arg)
             : `"${arg.replace(/["\\$`]/g, '\\$&')}"`,
         );
       }

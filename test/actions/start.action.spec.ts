@@ -85,10 +85,10 @@ describe('StartAction', () => {
   });
 
   describe('spawnChildProcess - extra arguments', () => {
-    const run = (shell: boolean) => {
+    const run = (shell: boolean, args = ['--port', '{"a": 1}']) => {
       const mockChild = createMockChild();
       vi.mocked(spawn).mockReturnValue(mockChild);
-      process.argv = ['node', 'nest', 'start', '--', '--port', '{"a": 1}'];
+      process.argv = ['node', 'nest', 'start', '--', ...args];
       const onSuccess = (startAction as any).createOnSuccessHook(
         'main',
         'src',
@@ -101,14 +101,40 @@ describe('StartAction', () => {
       return vi.mocked(spawn).mock.calls[0];
     };
 
+    const onPlatform = <T>(platform: NodeJS.Platform, fn: () => T): T => {
+      const original = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      Object.defineProperty(process, 'platform', {
+        value: platform,
+        configurable: true,
+      });
+      try {
+        return fn();
+      } finally {
+        Object.defineProperty(process, 'platform', original);
+      }
+    };
+
     it('should pass extra arguments verbatim when shell is disabled', () => {
       const args = run(false)[1] as string[];
       expect(args.slice(-2)).toEqual(['--port', '{"a": 1}']);
     });
 
     it('should quote extra arguments when shell is enabled', () => {
-      const command = run(true)[0] as string;
+      const command = onPlatform('linux', () => run(true))[0] as string;
       expect(command).toContain('"--port" "{\\"a\\": 1}"');
+    });
+
+    it('should quote extra arguments for cmd.exe when shell is enabled on Windows', () => {
+      const command = onPlatform('win32', () =>
+        run(true, [
+          'C:\\data\\orders.csv',
+          'say "hi" & %USERNAME%',
+          'C:\\trailing\\',
+        ]),
+      )[0] as string;
+      expect(command).toContain(
+        String.raw`^"C:\data\orders.csv^" ^"say \^"hi\^" ^& ^%USERNAME^%^" ^"C:\trailing\\^"`,
+      );
     });
 
     it('should prefer the sourceRoot entry to the one under the TypeScript root', () => {
