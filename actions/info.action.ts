@@ -15,7 +15,6 @@ import { AbstractAction } from './abstract.action.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-const require = createRequire(import.meta.url);
 
 interface LockfileDependency {
   version: string;
@@ -250,29 +249,30 @@ export class InfoAction extends AbstractAction {
   }
 
   /**
-   * Reads the installed version of a package, or returns undefined when it
-   * cannot be determined (package not installed, or its "exports" map does
-   * not expose "./package.json" — as with @nestjs/* v12+).
+   * Reads the installed version of a package, or returns undefined when it is
+   * not installed. "require.resolve()" fails when the "exports" map does not
+   * expose "./package.json" (as with @nestjs/* v12+), so the "node_modules"
+   * folders are searched as well, from the current one up to the root.
    */
   private readInstalledVersion(packageName: string): string | undefined {
-    let depPackagePath: string;
+    const { resolve } = createRequire(join(process.cwd(), 'package.json'));
+    const manifest = `${packageName}/package.json`;
+    const candidates = (resolve.paths(packageName) ?? []).map((folder) =>
+      join(folder, manifest),
+    );
     try {
-      depPackagePath = require.resolve(packageName + '/package.json', {
-        paths: [process.cwd()],
-      });
+      candidates.unshift(resolve(manifest));
     } catch {
-      depPackagePath = join(
-        process.cwd(),
-        'node_modules',
-        packageName,
-        'package.json',
-      );
+      // Not exposed, or not installed
     }
-    try {
-      return JSON.parse(readFileSync(depPackagePath).toString()).version;
-    } catch {
-      return undefined;
+    for (const candidate of candidates) {
+      try {
+        return JSON.parse(readFileSync(candidate).toString()).version;
+      } catch {
+        // Not in this folder
+      }
     }
+    return undefined;
   }
 
   private format(dependencies: NestDependency[]): NestDependency[] {

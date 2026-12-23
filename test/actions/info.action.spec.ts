@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join, resolve } from 'path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { InfoAction } from '../../actions/info.action.js';
 
@@ -110,6 +112,39 @@ describe('InfoAction', () => {
       ).toBe(true);
 
       consoleSpy.mockRestore();
+    });
+  });
+
+  describe('readInstalledVersion', () => {
+    const root = resolve('/workspace');
+    const app = join(root, 'apps', 'api');
+
+    it.each([
+      ['hoisted to the workspace root', [root], '12.0.0'],
+      ['installed in both the app and the root', [root, app], '11.0.0'],
+      ['that is not installed', [], undefined],
+    ])('should read the version of a package %s', (_, folders, expected) => {
+      const versions = new Map(
+        folders.map((folder) => [
+          join(folder, 'node_modules', '@nestjs', 'mongoose', 'package.json'),
+          folder === app ? '11.0.0' : '12.0.0',
+        ]),
+      );
+      const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(app);
+      const readSpy = vi.mocked(readFileSync).mockImplementation((path) => {
+        if (!versions.has(path as string)) {
+          throw new Error('ENOENT');
+        }
+        return JSON.stringify({ version: versions.get(path as string) });
+      });
+
+      const version = (infoAction as any).readInstalledVersion(
+        '@nestjs/mongoose',
+      );
+
+      cwdSpy.mockRestore();
+      readSpy.mockReset();
+      expect(version).toBe(expected);
     });
   });
 
