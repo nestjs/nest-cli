@@ -53,6 +53,7 @@ describe('Info Command (e2e)', () => {
       expect(output).toMatch(/common version/i);
       expect(output).toMatch(/core version/i);
       expect(output).toMatch(/platform-express version/i);
+      expect(output).toMatch(/core version\s+: \d+\.\d+\.\d+ \(requested /i);
     });
   });
 });
