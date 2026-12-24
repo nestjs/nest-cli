@@ -164,6 +164,7 @@ export function createClassicTypeScript(
     isGetAccessor: ast.isGetAccessorDeclaration,
     isSetAccessor: ast.isSetAccessorDeclaration,
     isParameter: ast.isParameterDeclaration,
+    isTypeAssertionExpression: ast.isTypeAssertion,
     isParameterPropertyDeclaration: (node: any, parent: any) =>
       ast.isParameterDeclaration(node) &&
       parent.kind === SyntaxKind.Constructor &&
@@ -514,7 +515,7 @@ function createTypeChecker(
     public readonly objectFlags: number;
     public readonly value: string | number | undefined;
     public readonly intrinsicName: string | undefined;
-    /** Where the type was written, for `inWrittenOrder`. */
+    /** Where the type was written, for the order of its literals. */
     public typeNode?: any;
 
     constructor(public readonly native: any) {
@@ -546,9 +547,24 @@ function createTypeChecker(
         this,
         'typeArguments',
         this.objectFlags & ObjectFlags.Reference
-          ? answers
-              .get('getTypeArguments', this.native.id, this.native)
-              .map(wrapType)
+          ? withTypeNodes(
+              answers
+                .get('getTypeArguments', this.native.id, this.native)
+                .map(wrapType),
+              getWrittenTypeArguments(
+                this.typeNode ?? this.aliasSymbol?.declarations[0]?.type,
+              ),
+            )
+          : undefined,
+      );
+    }
+    /** The generic type or the tuple type this one is an instance of. */
+    get target(): ClassicType | undefined {
+      return memoize(
+        this,
+        'target',
+        this.objectFlags & ObjectFlags.Reference
+          ? wrapType(this.native.getTarget())
           : undefined,
       );
     }
@@ -566,6 +582,9 @@ function createTypeChecker(
     }
     getProperties() {
       return this.native.getProperties().map(wrapSymbol);
+    }
+    getCallSignatures(): readonly any[] {
+      return checker.getSignaturesOfType(this.native, api.SignatureKind.Call);
     }
     isClass() {
       return !!(this.objectFlags & ObjectFlags.Class);
@@ -663,6 +682,37 @@ function createTypeChecker(
     }
   };
 
+  /** The nodes between "<" and ">", or the one before "[]". */
+  const getWrittenTypeArguments = (node: any): any[] => {
+    switch (node?.kind) {
+      case SyntaxKind.ParenthesizedType:
+      case SyntaxKind.TypeOperator:
+        return getWrittenTypeArguments(node.type);
+      case SyntaxKind.ArrayType:
+        return [node.elementType];
+      case SyntaxKind.TypeReference: {
+        if (node.typeArguments) {
+          return [...node.typeArguments];
+        }
+        const symbol = resolveAlias(
+          typeChecker.getSymbolAtLocation(node.typeName),
+        );
+        return symbol && symbol.flags & SymbolFlags.TypeAlias
+          ? getWrittenTypeArguments(symbol.declarations[0].type)
+          : [];
+      }
+      default:
+        return [];
+    }
+  };
+
+  const withTypeNodes = (types: ClassicType[], nodes: any[]) => {
+    types.forEach((type, index) => {
+      type.typeNode ??= nodes[index];
+    });
+    return types;
+  };
+
   const resolveAlias = (symbol: ClassicSymbol) =>
     symbol && symbol.flags & SymbolFlags.Alias
       ? typeChecker.getAliasedSymbol(symbol)
@@ -670,13 +720,18 @@ function createTypeChecker(
 
   const wrapTypeOfNode = (type: any, node: any) => {
     const wrapped = wrapType(type);
-    if (wrapped?.isUnion()) {
+    if (
+      wrapped?.isUnion() ||
+      (wrapped && wrapped.objectFlags & ObjectFlags.Reference)
+    ) {
       wrapped.typeNode ??= isTypeNode(node) ? node : node.type;
     }
     return wrapped;
   };
   const isTypeNode = ({ kind }: any) =>
     kind === SyntaxKind.UnionType ||
+    kind === SyntaxKind.ArrayType ||
+    kind === SyntaxKind.TypeOperator ||
     kind === SyntaxKind.TypeReference ||
     kind === SyntaxKind.ParenthesizedType;
 
@@ -718,6 +773,10 @@ function createTypeChecker(
       const info = answers.getIndexInfo(type.native, kind);
       return info && { ...info, type: wrapType(info.valueType) };
     },
+    getIndexTypeOfType: (type: ClassicType, kind: number) =>
+      wrapType(answers.getIndexInfo(type.native, kind)?.valueType),
+    getFullyQualifiedName: ({ native }: ClassicSymbol): string =>
+      answers.get('getFullyQualifiedName', native.id, native),
     getExportsOfModule: (symbol: ClassicSymbol) =>
       checker.getExportsOfModule(symbol.native).map(wrapSymbol),
     getConstantValue: (node: any) => checker.getConstantValue(node),

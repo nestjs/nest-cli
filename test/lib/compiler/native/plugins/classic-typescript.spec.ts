@@ -17,11 +17,19 @@ function setup(types: Record<string, any> = {}) {
     ...value,
     getTypes: () => value.types,
     getAliasSymbol: () => undefined,
+    getSymbol: () => value.symbol,
+    getTarget: () => value.target,
   });
   const program = classic.createProgram({
     checker: {
       getTypeAtLocation: (node: any) => types[node.getText()](type),
       getAnyType: () => type(1, { flags: ts.TypeFlags.Any }),
+      getTypeArguments: ({ typeArguments }: any) => typeArguments,
+      getIndexInfoOfType: ({ elementType }: any) =>
+        elementType && { valueType: elementType },
+      getFullyQualifiedName: ({ fullName }: any) => fullName,
+      getSignaturesOfType: ({ signatures }: any, kind: number) =>
+        kind === ts.SignatureKind.Call ? signatures : [],
     },
     program: { getCompilerOptions: () => ({}) },
   });
@@ -65,6 +73,77 @@ describe('createClassicTypeScript', () => {
       'a',
     ]);
     expect(values('-1 | 0 | 1', -1, 0, 1)).toEqual([0, 1, -1]);
+  });
+
+  it('gives the literals of an array in the order of TypeScript 6', () => {
+    const getArray = (type: any) => {
+      const literal = (id: number, value: string) =>
+        type(id, { flags: ts.TypeFlags.StringLiteral, value });
+      const element = type(4, {
+        flags: ts.TypeFlags.Union,
+        types: [literal(2, 'a'), literal(3, 'z')],
+      });
+      return type(5, {
+        flags: ts.TypeFlags.Object,
+        objectFlags: ts.ObjectFlags.Reference,
+        typeArguments: [element],
+      });
+    };
+    for (const text of [
+      `('z' | 'a')[]`,
+      `readonly ('z' | 'a')[]`,
+      `Array<'z' | 'a'>`,
+    ]) {
+      const { checker } = setup({ [text]: getArray });
+      const [element] = checker.getTypeAtLocation(
+        getTypeNode(text),
+      ).typeArguments;
+      expect(element.types.map((item: any) => item.value)).toEqual(['z', 'a']);
+    }
+  });
+
+  it('gives the elements of a tuple', () => {
+    const { checker } = setup({
+      '[string]': (type: any) => {
+        const target = type(3, {
+          flags: ts.TypeFlags.Object,
+          objectFlags: ts.ObjectFlags.Tuple | ts.ObjectFlags.Reference,
+        });
+        return type(2, {
+          flags: ts.TypeFlags.Object,
+          objectFlags: ts.ObjectFlags.Reference,
+          target,
+          elementType: type(4, { flags: ts.TypeFlags.String }),
+        });
+      },
+      string: (type: any) => type(4, { flags: ts.TypeFlags.String }),
+    });
+    const tuple = checker.getTypeAtLocation(getTypeNode('[string]'));
+    const element = checker.getTypeAtLocation(getTypeNode('string'));
+
+    expect(tuple.target.objectFlags & ts.ObjectFlags.Tuple).toBeTruthy();
+    expect(checker.getIndexTypeOfType(tuple, ts.IndexKind.Number)).toBe(
+      element,
+    );
+    expect(element.target).toBeUndefined();
+    expect(
+      checker.getIndexTypeOfType(element, ts.IndexKind.Number),
+    ).toBeUndefined();
+  });
+
+  it('gives the full name and the call signatures of a type', () => {
+    const { checker } = setup({
+      'Temporal.Instant': (type: any) =>
+        type(2, {
+          flags: ts.TypeFlags.Object,
+          symbol: { id: 1, fullName: 'Temporal.Instant' },
+          signatures: [{}],
+        }),
+    });
+    const type = checker.getTypeAtLocation(getTypeNode('Temporal.Instant'));
+
+    expect(checker.getFullyQualifiedName(type.symbol)).toBe('Temporal.Instant');
+    expect(type.getCallSignatures()).toHaveLength(1);
   });
 
   it('returns the same object for the same type', () => {

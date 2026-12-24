@@ -188,6 +188,9 @@ export class CompilerAnswers {
       const parent = yield* symbol.getParent.gen();
       yield* this.fetch('getDeclaredTypeOfSymbol', parent.id, parent);
     }
+    if (symbol) {
+      yield* this.fetch('getFullyQualifiedName', symbol.id, symbol);
+    }
     yield* type.getAliasSymbol.gen();
     yield* this.fetchTypeText(type);
     for (const kind of [IndexKind.String, IndexKind.Number]) {
@@ -204,6 +207,7 @@ export class CompilerAnswers {
         yield* this.describe(member, depth + 1);
       }
     } else if (type.objectFlags & ObjectFlags.Reference) {
+      yield* type.getTarget.gen();
       const typeArguments = yield* this.fetch(
         'getTypeArguments',
         type.id,
