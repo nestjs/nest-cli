@@ -131,6 +131,41 @@ describe('WatchCompiler', () => {
       expect(tsBin.createWatchProgram).toHaveBeenCalledTimes(2);
     });
 
+    describe('with an update scheduled by TypeScript', () => {
+      const scheduleUpdate = () => {
+        configuration = makeConfiguration(true);
+        const setTimeout = vi.fn();
+        tsBin.createWatchCompilerHost.mockImplementation(() => ({
+          createProgram: vi.fn(),
+          setTimeout,
+        }));
+        run();
+        const host = tsBin.createWatchCompilerHost.mock.results[0].value;
+        const update = vi.fn();
+        host.setTimeout(update, 250, 'timerToUpdateProgram');
+        return { update, setTimeout };
+      };
+
+      it('runs the update while the watch program is open', () => {
+        const { update, setTimeout } = scheduleUpdate();
+        const [callback, ...rest] = setTimeout.mock.calls[0];
+
+        callback();
+
+        expect(rest).toEqual([250, 'timerToUpdateProgram']);
+        expect(update).toHaveBeenCalledTimes(1);
+      });
+
+      it('drops the update once a restart has closed the watch program', () => {
+        const { update, setTimeout } = scheduleUpdate();
+
+        vi.mocked(listenForManualRestart).mock.calls[0][0]();
+        setTimeout.mock.calls[0][0]();
+
+        expect(update).not.toHaveBeenCalled();
+      });
+    });
+
     it('reports the restart request before recompiling', () => {
       configuration = makeConfiguration(true);
       const onManualRestart = vi.fn(() => {
