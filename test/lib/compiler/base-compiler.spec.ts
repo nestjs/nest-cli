@@ -107,6 +107,7 @@ describe('BaseCompiler', () => {
       expect(loadMock).toHaveBeenCalledWith(
         undefined,
         expect.objectContaining({ pathToSource: expect.any(String) }),
+        undefined,
       );
     });
   });

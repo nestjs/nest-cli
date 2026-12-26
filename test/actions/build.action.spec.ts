@@ -827,4 +827,38 @@ describe('BuildAction - Rspack', () => {
       expect(WebpackCompiler).not.toHaveBeenCalled();
     });
   });
+
+  describe('tsc builder on TypeScript 7', () => {
+    it.each([
+      [
+        'TypeScript 7 alone, or TypeScript 6 next to "@typescript/native"',
+        true,
+      ],
+      ['TypeScript 6 alone', false],
+    ])('%s: native compiler = %s', async (_, native) => {
+      (buildAction as any).tsLoader = {
+        usesNativeCompiler: vi.fn(() => native),
+      };
+      const runNativeTsc = vi.fn();
+      (buildAction as any).runNativeTsc = runNativeTsc;
+      vi.doMock('../../lib/compiler/compiler.js', () => ({
+        Compiler: vi.fn(function () {
+          return { run: vi.fn() };
+        }),
+      }));
+
+      await (buildAction as any).runTsc(
+        false,
+        {},
+        makeConfiguration(),
+        'tsconfig.json',
+        undefined,
+        undefined,
+        { closeWatchers: vi.fn() },
+      );
+
+      expect(runNativeTsc).toHaveBeenCalledTimes(native ? 1 : 0);
+      vi.doUnmock('../../lib/compiler/compiler.js');
+    });
+  });
 });

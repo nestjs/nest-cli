@@ -8,6 +8,7 @@ import {
   type Mock,
 } from 'vitest';
 import { PluginsLoader } from '../../../../lib/compiler/plugins/plugins-loader.js';
+import { TypeScriptBinaryLoader } from '../../../../lib/compiler/typescript-loader.js';
 import { WebpackCompiler } from '../../../../lib/compiler/webpack-compiler.js';
 
 import { existsSync } from 'fs';
@@ -17,7 +18,7 @@ import * as esmProjectUtil from '../../../../lib/utils/is-esm-project.js';
 import { resolve } from 'path';
 
 // Hoist webpack mock
-const { mockWebpackModule, mockCompiler } = vi.hoisted(() => {
+const { mockWebpackModule, mockCompiler, tsLoader } = vi.hoisted(() => {
   const mockWatchRunTapAsync = vi.fn();
   const mockWatch = vi.fn();
   const mockRun = vi.fn();
@@ -29,7 +30,8 @@ const { mockWebpackModule, mockCompiler } = vi.hoisted(() => {
   const mockWebpack = Object.assign(vi.fn().mockReturnValue(mockCompiler), {
     IgnorePlugin: vi.fn(),
   });
-  return { mockWebpackModule: mockWebpack, mockCompiler };
+  const tsLoader = { version: '9.6.2' };
+  return { mockWebpackModule: mockWebpack, mockCompiler, tsLoader };
 });
 
 vi.mock('fs', async (importOriginal) => {
@@ -45,6 +47,7 @@ vi.mock('module', async (importOriginal) => {
       const realReq = actual.createRequire(url);
       const mockedReq: any = (id: string) => {
         if (id === 'webpack') return mockWebpackModule;
+        if (/ts-loader.package\.json$/.test(id)) return tsLoader;
         return realReq(id);
       };
       mockedReq.resolve = realReq.resolve.bind(realReq);
@@ -135,6 +138,24 @@ describe('Webpack Compiler', () => {
       compilerOptions: {},
       generateOptions: {},
     }) as any;
+
+  it('should fail before webpack starts when only TypeScript 7 is installed', () => {
+    vi.spyOn(TypeScriptBinaryLoader.prototype, 'load').mockImplementation(
+      () => {
+        throw new Error('needs the classic API');
+      },
+    );
+
+    expect(() =>
+      compiler.run(
+        makeConfiguration(),
+        'tsconfig.json',
+        undefined,
+        makeExtras(),
+      ),
+    ).toThrow('needs the classic API');
+    expect(webpackDefaultsFactory).not.toHaveBeenCalled();
+  });
 
   describe('ESM project rejection', () => {
     it('should throw an error when the project is ESM', () => {
@@ -237,6 +258,7 @@ describe('Webpack Compiler', () => {
           afterHooks: [],
           afterDeclarationsHooks: [],
         }),
+        undefined,
       );
     });
 
@@ -263,8 +285,36 @@ describe('Webpack Compiler', () => {
         false,
         absoluteTsconfigPath,
         expect.anything(),
+        undefined,
       );
     });
+
+    it.each([
+      { native: true, installed: '9.6.2', wanted: 10 },
+      { native: false, installed: '10.0.0', wanted: 9 },
+    ])(
+      'should ask for ts-loader $wanted instead of $installed',
+      ({ native, installed, wanted }) => {
+        vi.mocked(esmProjectUtil.isEsmProject).mockReturnValue(false);
+        vi.spyOn(
+          TypeScriptBinaryLoader.prototype,
+          'isNativeApiRequired',
+        ).mockReturnValueOnce(native);
+        tsLoader.version = installed;
+
+        try {
+          expect(() =>
+            compiler.run({} as any, 'tsconfig.json', undefined, {
+              options: {},
+              assetsManager: {} as any,
+              webpackConfigFactoryOrConfig: {},
+            }),
+          ).toThrow(`npm install --save-dev ts-loader@${wanted}`);
+        } finally {
+          tsLoader.version = '9.6.2';
+        }
+      },
+    );
 
     it('should call compiler.run for non-watch mode', () => {
       vi.mocked(getValueOrDefault)

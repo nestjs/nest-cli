@@ -551,9 +551,7 @@ export function convertToCjs(appPath: string): void {
  * not installed automatically.
  */
 export function installWebpackDeps(appPath: string): void {
-  // ts-loader 10 only supports TypeScript 7 and rejects the
-  // getCustomTransformers option the webpack builder passes; match the CLI's
-  // peer range instead of whatever "latest" is.
+  // The apps have TypeScript 6, which ts-loader 10 does not support.
   npmInstall(
     appPath,
     '--save-dev ts-loader@^9 webpack webpack-node-externals tsconfig-paths-webpack-plugin fork-ts-checker-webpack-plugin',

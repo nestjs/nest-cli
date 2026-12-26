@@ -7,6 +7,8 @@ import {
 import { FOUND_NO_ISSUES_GENERATING_METADATA } from '../swc/constants.js';
 import { TypeCheckerHost } from '../swc/type-checker-host.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
+import type { ClassicProgram } from '../native/plugins/classic-typescript.js';
+import { getVisitedSourceFiles, isClassicProgram } from './native-plugins.js';
 import { PluginMetadataPrinter } from './plugin-metadata-printer.js';
 
 const RELATIVE_PATH_RE = /^\.\.?\//;
@@ -163,10 +165,12 @@ export class PluginMetadataGenerator {
   private readonly pluginMetadataPrinter = new PluginMetadataPrinter();
   private readonly typeCheckerHost = new TypeCheckerHost();
   private readonly typescriptLoader = new TypeScriptBinaryLoader();
-  private readonly tsBinary: typeof ts;
+  private tsBinaryRef?: typeof ts;
 
-  constructor() {
-    this.tsBinary = this.typescriptLoader.load();
+  // Loaded on first use: BaseCompiler creates a generator for every compiler,
+  // including the native TypeScript 7 one, where the classic API throws.
+  private get tsBinary(): typeof ts {
+    return (this.tsBinaryRef ??= this.typescriptLoader.load());
   }
 
   generate(options: PluginMetadataGenerateOptions): boolean | void {
@@ -241,11 +245,17 @@ export class PluginMetadataGenerator {
     outputDir: string,
     filename?: string,
   ): boolean {
-    for (const sourceFile of programRef.getSourceFiles()) {
-      if (!sourceFile.isDeclarationFile) {
-        visitors.forEach((visitor) => visitor.visit(programRef, sourceFile));
-      }
+    const classicProgram = isClassicProgram(programRef)
+      ? (programRef as ClassicProgram)
+      : undefined;
+    const tsBinary = (classicProgram?.typescript ?? this.tsBinary) as typeof ts;
+    const sourceFiles: readonly ts.SourceFile[] = classicProgram
+      ? getVisitedSourceFiles(classicProgram, visitors)
+      : programRef.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    for (const sourceFile of sourceFiles) {
+      visitors.forEach((visitor) => visitor.visit(programRef, sourceFile));
     }
+    classicProgram?.assertSupported();
 
     let typeImports: Record<string, string> = {};
     const collectedMetadata: Record<
@@ -271,13 +281,8 @@ export class PluginMetadataGenerator {
     // runtime under nodenext. When the consuming project uses an ESM-style
     // resolver, rewrite both the metadata import call expressions and the
     // typeImports map values to include the `.js` extension. See #3364.
-    if (
-      requiresExplicitImportExtensions(
-        programRef.getCompilerOptions(),
-        this.tsBinary,
-      )
-    ) {
-      rewriteCollectedMetadataForNodeNext(collectedMetadata, this.tsBinary);
+    if (requiresExplicitImportExtensions(programRef.getCompilerOptions())) {
+      rewriteCollectedMetadataForNodeNext(collectedMetadata, tsBinary);
       for (const key of Object.keys(typeImports)) {
         typeImports[key] = rewriteAsyncImportString(typeImports[key]);
       }
@@ -290,7 +295,7 @@ export class PluginMetadataGenerator {
         outputDir,
         filename,
       },
-      this.tsBinary,
+      tsBinary,
     );
   }
 }

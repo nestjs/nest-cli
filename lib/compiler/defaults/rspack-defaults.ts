@@ -1,6 +1,6 @@
 import { builtinModules, createRequire } from 'module';
 import { join } from 'path';
-import * as ts from 'typescript';
+import type * as ts from 'typescript';
 import type nodeExternals from 'webpack-node-externals';
 import type { CompilerOptions } from '../../configuration/index.js';
 import { defaultTsconfigFilename } from '../../configuration/defaults.js';
@@ -104,8 +104,7 @@ export const rspackDefaultsFactory = (
   const ignoredOptionalPackages = new Set<string>();
   const useExtensionAlias =
     isEsm ||
-    (tsOptions !== undefined &&
-      requiresExplicitImportExtensions(tsOptions, ts));
+    (tsOptions !== undefined && requiresExplicitImportExtensions(tsOptions));
 
   const rspackConfiguration: Record<string, any> = {
     entry: appendTsExtension(join(sourceRoot, entryFilename)),

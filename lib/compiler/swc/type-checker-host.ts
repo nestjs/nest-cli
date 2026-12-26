@@ -1,7 +1,16 @@
 import { red } from 'ansis';
 import ora from 'ora';
-import * as ts from 'typescript';
+import { resolve } from 'path';
+import type * as ts from 'typescript';
 import { TsConfigProvider } from '../helpers/tsconfig-provider.js';
+import {
+  checkAndEmit,
+  getConfiguredProgram,
+  reportDiagnostics,
+} from '../native/native-check.js';
+import { NativeWatchSession } from '../native/native-watch-session.js';
+import { getClassicTypeScript } from '../native/plugins/classic-typescript.js';
+import type { NativeSnapshot } from '../interfaces/native-typescript.interface.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
 import {
   INITIALIZING_TYPE_CHECKER,
@@ -16,6 +25,14 @@ export interface TypeCheckerHostRunOptions {
   /** Called in watch mode when a check after the initial one reports errors. */
   onTypeCheckError?: (program: ts.Program) => void;
   onProgramInit?: (program: ts.Program) => boolean | void;
+  /**
+   * Replaces the callbacks above in watch mode with TypeScript 7 alone, and
+   * `onTypeCheck` gets no program then.
+   */
+  generatedFile?: {
+    path: string;
+    generate: (program: ts.Program) => boolean;
+  };
 }
 
 export class TypeCheckerHost {
@@ -32,6 +49,10 @@ export class TypeCheckerHost {
       throw new Error(
         '"tsconfigPath" is required when "tsProgramRef" is not provided.',
       );
+    }
+    if (this.typescriptLoader.isNativeApiRequired()) {
+      this.runNative(tsconfigPath, options);
+      return;
     }
     const tsBinary = this.typescriptLoader.load();
 
@@ -66,6 +87,100 @@ export class TypeCheckerHost {
       spinner.fail();
       throw err;
     }
+  }
+
+  /**
+   * TypeScript 7 alone: type-checks through the native compiler. Only the
+   * callbacks that generate a file get a program.
+   */
+  private runNative(tsconfigPath: string, options: TypeCheckerHostRunOptions) {
+    const configPath = resolve(process.cwd(), tsconfigPath);
+    const getProgram = (snapshot: NativeSnapshot) =>
+      this.createClassicProgram(snapshot, configPath);
+    const spinner = ora({
+      text: INITIALIZING_TYPE_CHECKER,
+      discardStdin: false,
+      isSilent: options.silent,
+    });
+    if (options.watch) {
+      if (!options.silent) {
+        console.log();
+      }
+      spinner.start();
+      const session = new NativeWatchSession(this.typescriptLoader, {
+        configPath,
+        checkOnly: true,
+        onSuccess: () => options.onTypeCheck?.(undefined!),
+        generatedFile: options.generatedFile && {
+          path: options.generatedFile.path,
+          generate: (snapshot) =>
+            options.generatedFile!.generate(getProgram(snapshot)),
+        },
+      });
+      // The first check runs synchronously and reports itself.
+      spinner.stop();
+      session.start();
+      return;
+    }
+    spinner.start();
+    let errorsCount = 0;
+    try {
+      const createSnapshot = () =>
+        this.typescriptLoader
+          .loadNativeApi()
+          .createSnapshot({ openProjects: [configPath] });
+      let snapshot = createSnapshot();
+      try {
+        // Writes a file that belongs to the program, unless it is up to date.
+        if (
+          options.onProgramInit &&
+          options.onProgramInit(getProgram(snapshot)) !== false
+        ) {
+          snapshot.dispose();
+          snapshot = createSnapshot();
+        }
+        const program = getConfiguredProgram(snapshot, configPath);
+        const result = checkAndEmit(
+          this.typescriptLoader,
+          snapshot,
+          configPath,
+          false,
+        );
+        spinner.stop();
+        errorsCount = reportDiagnostics(
+          this.typescriptLoader,
+          program,
+          result,
+          false,
+        );
+      } finally {
+        snapshot.dispose();
+      }
+    } catch (err) {
+      spinner.fail();
+      throw err;
+    } finally {
+      this.typescriptLoader.closeNativeApi();
+    }
+    if (errorsCount > 0) {
+      spinner.fail();
+      throw new Error(`Found ${errorsCount} type error(s) during compilation.`);
+    }
+    spinner.succeed();
+    options.onTypeCheck?.(undefined!);
+  }
+
+  /** What plugins take for a program of TypeScript 6. */
+  private createClassicProgram(
+    snapshot: NativeSnapshot,
+    configPath: string,
+  ): ts.Program {
+    return getClassicTypeScript(
+      this.typescriptLoader.loadNativePluginModules(),
+    ).createProgram(
+      snapshot.getConfiguredProject(configPath),
+      this.typescriptLoader.loadNativeApi(),
+    ) as unknown as ts.Program;
   }
 
   private runInWatchMode(
@@ -134,7 +249,7 @@ export class TypeCheckerHost {
     const createProgram =
       tsBinary.createIncrementalProgram ?? tsBinary.createProgram;
 
-    let program = createProgram.call(ts, {
+    let program = createProgram.call(tsBinary, {
       rootNames: fileNames,
       projectReferences,
       options: tsOptions,
@@ -151,7 +266,7 @@ export class TypeCheckerHost {
         shouldRebuild !== false ||
         refreshed.fileNames.length !== fileNames.length
       ) {
-        program = createProgram.call(ts, {
+        program = createProgram.call(tsBinary, {
           rootNames: refreshed.fileNames,
           projectReferences: refreshed.projectReferences,
           options: refreshed.options,

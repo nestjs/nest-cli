@@ -6,8 +6,9 @@ import { INFO_PREFIX } from '../ui/index.js';
 import { isEsmProject } from '../utils/is-esm-project.js';
 import { AssetsManager } from './assets-manager.js';
 import { BaseCompiler } from './base-compiler.js';
+import { TypeScriptBinaryLoader } from './typescript-loader.js';
 import {
-  WEBPACK_INSTALL_COMMAND,
+  getWebpackInstallCommand,
   webpackDefaultsFactory,
 } from './defaults/webpack-defaults.js';
 import {
@@ -17,6 +18,7 @@ import {
 import { getValueOrDefault } from './helpers/get-value-or-default.js';
 import type { WatchRestartHooks } from './interfaces/watch-restart-hooks.interface.js';
 import { PluginsLoader } from './plugins/plugins-loader.js';
+import { NativeWebpackPlugins } from './webpack/native-webpack-plugins.js';
 import type webpack from 'webpack';
 
 const WEBPACK_DEPRECATION_MSG =
@@ -32,7 +34,28 @@ function loadWebpack(): typeof webpack {
   } catch {
     throw new Error(
       'webpack is not installed. To use the webpack compiler, install the required packages:\n\n' +
-        `  ${WEBPACK_INSTALL_COMMAND}\n`,
+        `  ${getWebpackInstallCommand()}\n`,
+    );
+  }
+}
+
+/** Each major version of ts-loader supports one of the compiler APIs only. */
+function assertTsLoaderVersion(isNative: boolean) {
+  let version: string;
+  try {
+    // From where webpack looks for it.
+    ({ version } = require(
+      require.resolve('ts-loader/package.json', { paths: [process.cwd()] }),
+    ));
+  } catch {
+    // Reported once webpack needs it, unless the project does not use it.
+    return;
+  }
+  const isNativeLoader = Number(version.split('.')[0]) >= 10;
+  if (isNativeLoader !== isNative) {
+    throw new Error(
+      `ts-loader ${version} does not work with TypeScript ${isNative ? '7' : '6'}. Please install the right version:\n\n` +
+        `  npm install --save-dev ts-loader@${isNative ? '10' : '9'}\n`,
     );
   }
 }
@@ -74,6 +97,13 @@ export class WebpackCompiler extends BaseCompiler<WebpackCompilerExtras> {
       );
     }
 
+    const typescriptLoader = new TypeScriptBinaryLoader();
+    const isNative = typescriptLoader.isNativeApiRequired();
+    if (!isNative) {
+      typescriptLoader.load();
+    }
+    assertTsLoaderVersion(isNative);
+
     const plugins = this.loadPlugins(configuration, tsConfigPath, appName);
     const pathToSource = this.getPathToSource(
       configuration,
@@ -108,6 +138,18 @@ export class WebpackCompiler extends BaseCompiler<WebpackCompilerExtras> {
       extras.debug ?? false,
       configPath,
       plugins,
+      isNative
+        ? {
+            plugins:
+              plugins.beforeHooks.length > 0
+                ? new NativeWebpackPlugins(
+                    typescriptLoader,
+                    configPath,
+                    plugins,
+                  )
+                : undefined,
+          }
+        : undefined,
     );
 
     const wp = loadWebpack();

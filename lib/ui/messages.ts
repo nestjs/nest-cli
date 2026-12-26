@@ -103,4 +103,6 @@ export const MESSAGES = {
     `Failed to install ${name}. Please install it manually and try again.`,
   MAU_NOT_INSTALLED_NON_INTERACTIVE: (name: string, command: string) =>
     `The ${name} package is required to deploy, and there is no TTY available to confirm installing it. Install it with:\n\n  ${command}\n`,
+  PLUGIN_EMIT_FAILED:
+    'TypeScript 7 found no errors, but TypeScript 6, which compiles projects that use compiler plugins, did:',
 };

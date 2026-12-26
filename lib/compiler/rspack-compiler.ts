@@ -13,6 +13,7 @@ import {
   createBundlerAfterCallback,
 } from './helpers/bundler-callback.js';
 import { getValueOrDefault } from './helpers/get-value-or-default.js';
+import { TypeScriptBinaryLoader } from './typescript-loader.js';
 import type { WatchRestartHooks } from './interfaces/watch-restart-hooks.interface.js';
 import {
   MultiNestCompilerPlugins,
@@ -81,6 +82,10 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
       appName,
     );
     const typeCheck = getTypeCheck(configuration, extras.options, appName);
+    // fork-ts-checker-webpack-plugin needs the classic compiler API. With
+    // TypeScript 7 alone, the CLI type-checks through the native one instead.
+    const cliTypeCheck =
+      typeCheck || new TypeScriptBinaryLoader().isNativeApiRequired();
     const rawPlugins = getValueOrDefault<Array<string | { name: string }>>(
       configuration,
       'compilerOptions.plugins',
@@ -105,7 +110,7 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
       isEsmProject(),
       extras.tsOptions,
       bundleDependencies,
-      typeCheck,
+      cliTypeCheck,
     );
 
     let rspack: any;
@@ -157,11 +162,12 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
     }
 
     if (extras.watchMode || watch) {
-      if (typeCheck) {
+      if (cliTypeCheck) {
         this.runTypeChecker(configuration, tsConfigPath, appName, {
           watch: true,
           typeCheck: true,
           silent,
+          generateMetadata: typeCheck,
         });
       }
       const afterCallback = this.createAfterCallback(
@@ -195,12 +201,13 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
           { resolve, reject },
         );
         const executeRspackRun = () => compiler.run(afterCallback);
-        if (typeCheck) {
+        if (cliTypeCheck) {
           Promise.resolve(
             this.runTypeChecker(configuration, tsConfigPath, appName, {
               watch: false,
               typeCheck: true,
               silent,
+              generateMetadata: typeCheck,
             }),
           )
             .then(executeRspackRun)
