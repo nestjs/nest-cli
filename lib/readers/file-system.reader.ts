@@ -10,7 +10,11 @@ export class FileSystemReader implements Reader {
   }
 
   public read(name: string): string {
-    return fs.readFileSync(path.join(this.directory, name), 'utf8');
+    // Some Windows editors save UTF-8 with a byte order mark, which
+    // "JSON.parse" rejects.
+    return fs
+      .readFileSync(path.join(this.directory, name), 'utf8')
+      .replace(/^\uFEFF/, '');
   }
 
   public readAnyOf(

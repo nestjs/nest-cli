@@ -55,6 +55,13 @@ describe('File System Reader', () => {
     );
   });
 
+  it('should strip a leading byte order mark', () => {
+    vi.mocked(fs.readFileSync).mockReturnValue('\uFEFF{"sourceRoot":"src"}');
+
+    expect(reader.read('nest-cli.json')).toBe('{"sourceRoot":"src"}');
+    expect(reader.readAnyOf(['nest-cli.json'])).toBe('{"sourceRoot":"src"}');
+  });
+
   describe('readAnyOf tests', () => {
     it('should call readFileSync when running readAnyOf fn', async () => {
       const filenames: string[] = ['file1', 'file2', 'file3'];
