@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const execSyncMock = vi.fn();
 const spawnSyncMock = vi.fn();
+const readdirSyncMock = vi.fn();
+const readFileSyncMock = vi.fn();
 
 vi.mock('child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('child_process')>();
@@ -9,6 +11,15 @@ vi.mock('child_process', async (importOriginal) => {
     ...actual,
     execSync: (...args: unknown[]) => execSyncMock(...args),
     spawnSync: (...args: unknown[]) => spawnSyncMock(...args),
+  };
+});
+
+vi.mock('fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('fs')>();
+  return {
+    ...actual,
+    readdirSync: (...args: unknown[]) => readdirSyncMock(...args),
+    readFileSync: (...args: unknown[]) => readFileSyncMock(...args),
   };
 });
 
@@ -30,6 +41,8 @@ describe('treeKillSync', () => {
     originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
     execSyncMock.mockReset();
     spawnSyncMock.mockReset();
+    readdirSyncMock.mockReset().mockReturnValue([]);
+    readFileSyncMock.mockReset();
     processKillSpy = vi
       .spyOn(process, 'kill')
       .mockImplementation(() => true as unknown as true);
@@ -209,6 +222,132 @@ describe('treeKillSync', () => {
       });
 
       expect(() => treeKillSync(1001)).toThrow('not permitted');
+    });
+
+    it('should fall back to /proc on linux when ps fails with ENOENT', () => {
+      spawnSyncMock.mockReturnValue({
+        error: Object.assign(new Error('spawnSync ps ENOENT'), {
+          code: 'ENOENT',
+        }),
+      });
+      const stats: Record<string, string> = {
+        '/proc/1/stat': '1 (systemd) S 0 1 1 0 -1 4194560',
+        '/proc/100/stat': '100 (sh) S 1 100 100 0 -1 4194560',
+        '/proc/200/stat': '200 (node (worker)) S 100 100 100 0 -1 4194560',
+        '/proc/300/stat': '300 (sh) S 200 100 100 0 -1 4194560',
+        '/proc/400/stat': '400 (node app) S 100 100 100 0 -1 4194560',
+        '/proc/500/stat': '500 (other) S 1 500 500 0 -1 4194560',
+      };
+      readdirSyncMock.mockReturnValue([
+        '1',
+        '100',
+        '200',
+        '300',
+        '400',
+        '500',
+        'self',
+        'cpuinfo',
+      ]);
+      readFileSyncMock.mockImplementation((filePath: string) => {
+        if (filePath in stats) {
+          return stats[filePath];
+        }
+        throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+      });
+
+      treeKillSync(100, 'SIGTERM');
+
+      expect(readdirSyncMock).toHaveBeenCalledWith('/proc');
+      const callPids = processKillSpy.mock.calls.map((c) => c[0]);
+      expect(callPids).toEqual([200, 300, 400, 100]);
+      processKillSpy.mock.calls.forEach((call) => {
+        expect(call[1]).toBe('SIGTERM');
+      });
+    });
+
+    it('should fall back to /proc on linux when ps exits non-zero', () => {
+      spawnSyncMock.mockReturnValue({ status: 127, stdout: '' });
+      const stats: Record<string, string> = {
+        '/proc/100/stat': '100 (sh) S 1 100 100 0 -1 0',
+        '/proc/200/stat': '200 (node) S 100 100 100 0 -1 0',
+      };
+      readdirSyncMock.mockReturnValue(['100', '200']);
+      readFileSyncMock.mockImplementation(
+        (filePath: string) => stats[filePath],
+      );
+
+      treeKillSync(100, 'SIGTERM');
+
+      const callPids = processKillSpy.mock.calls.map((c) => c[0]);
+      expect(callPids).toEqual([200, 100]);
+    });
+
+    it('should skip unreadable /proc/<pid>/stat entries and kill remaining children', () => {
+      spawnSyncMock.mockReturnValue({
+        error: Object.assign(new Error('spawnSync ps ENOENT'), {
+          code: 'ENOENT',
+        }),
+      });
+      readdirSyncMock.mockReturnValue(['100', '200', '300']);
+      readFileSyncMock.mockImplementation((filePath: string) => {
+        if (filePath === '/proc/200/stat') {
+          throw Object.assign(new Error('No such file'), { code: 'ENOENT' });
+        }
+        if (filePath === '/proc/300/stat') {
+          return '300 (node) S 100 100 100 0 -1 0';
+        }
+        return '100 (sh) S 1 100 100 0 -1 0';
+      });
+
+      treeKillSync(100, 'SIGTERM');
+
+      const callPids = processKillSpy.mock.calls.map((c) => c[0]);
+      expect(callPids).toEqual([300, 100]);
+    });
+
+    it('should kill only the original pid when reading /proc fails', () => {
+      spawnSyncMock.mockReturnValue({
+        error: Object.assign(new Error('spawnSync ps ENOENT'), {
+          code: 'ENOENT',
+        }),
+      });
+      readdirSyncMock.mockImplementation(() => {
+        throw Object.assign(new Error('Permission denied'), {
+          code: 'EACCES',
+        });
+      });
+
+      expect(() => treeKillSync(777, 'SIGTERM')).not.toThrow();
+      expect(processKillSpy).toHaveBeenCalledTimes(1);
+      expect(processKillSpy).toHaveBeenCalledWith(777, 'SIGTERM');
+    });
+
+    it('should not read /proc on non-linux platforms when ps fails', () => {
+      setPlatform('darwin');
+      spawnSyncMock.mockReturnValue({
+        error: Object.assign(new Error('spawnSync ps ENOENT'), {
+          code: 'ENOENT',
+        }),
+      });
+
+      treeKillSync(777);
+
+      expect(readdirSyncMock).not.toHaveBeenCalled();
+      expect(processKillSpy).toHaveBeenCalledTimes(1);
+      expect(processKillSpy).toHaveBeenCalledWith(777, undefined);
+    });
+
+    it('should not read /proc on linux when ps succeeds', () => {
+      spawnSyncMock.mockReturnValue({
+        status: 0,
+        stdout: ' PID PPID\n 100 1\n 200 100\n',
+      });
+
+      treeKillSync(100, 'SIGTERM');
+
+      expect(readdirSyncMock).not.toHaveBeenCalled();
+      const callPids = processKillSpy.mock.calls.map((c) => c[0]);
+      expect(callPids).toEqual([200, 100]);
     });
   });
 });
