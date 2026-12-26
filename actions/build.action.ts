@@ -6,6 +6,7 @@ import { deleteOutDirIfEnabled } from '../lib/compiler/helpers/delete-out-dir.js
 import { getBuilder } from '../lib/compiler/helpers/get-builder.js';
 import { getEffectiveRootDir } from '../lib/compiler/helpers/get-effective-root-dir.js';
 import { getRspackConfigPath } from '../lib/compiler/helpers/get-rspack-config-path.js';
+import { getSwcRootDir } from '../lib/compiler/helpers/get-swc-root-dir.js';
 import { getTscConfigPath } from '../lib/compiler/helpers/get-tsc-config.path.js';
 import { getValueOrDefault } from '../lib/compiler/helpers/get-value-or-default.js';
 import { getWebpackConfigPath } from '../lib/compiler/helpers/get-webpack-config-path.js';
@@ -105,6 +106,12 @@ export class BuildAction extends AbstractAction {
         (builder.type === 'tsc' && tsOptions.composite
           ? dirname(resolve(pathToTsconfig))
           : undefined);
+      // "@swc/cli" doesn't use the file list of the tsconfig. If it strips the
+      // source root, the assets have to be relative to that root too.
+      const swcRootDir =
+        builder.type === 'swc'
+          ? getSwcRootDir(tsOptions, configuration, appName)
+          : undefined;
       return {
         appName,
         builder,
@@ -115,7 +122,7 @@ export class BuildAction extends AbstractAction {
         // A bundler writes one file, so its assets stay relative to the source root
         tsRootDir:
           builder.type === 'tsc' || builder.type === 'swc'
-            ? getEffectiveRootDir(rootDir, tsFileNames)
+            ? (swcRootDir ?? getEffectiveRootDir(rootDir, tsFileNames))
             : undefined,
       };
     });

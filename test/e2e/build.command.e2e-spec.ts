@@ -59,6 +59,44 @@ describe('Build Command - composite TypeScript assets (e2e)', () => {
   );
 });
 
+describe('Build Command - SWC assets (e2e)', () => {
+  it('should copy assets alongside the output when the tsconfig includes a file outside the source root', () => {
+    const dir = createTempDir('nest-e2e-swc-assets-');
+    const write = (file: string, content: string) =>
+      writeFileContent(path.join(dir, file), content);
+    try {
+      write(
+        'nest-cli.json',
+        JSON.stringify({
+          compilerOptions: {
+            builder: 'swc',
+            assets: [
+              'mail/*.hbs',
+              { include: '../i18n/**/*', outDir: 'dist/i18n' },
+            ],
+          },
+        }),
+      );
+      write(
+        'tsconfig.json',
+        JSON.stringify({ compilerOptions: { outDir: './dist' } }),
+      );
+      write('prisma.config.ts', 'export default {};');
+      write('src/main.ts', 'export const ready = true;');
+      write('src/mail/welcome.hbs', 'Hello');
+      write('i18n/en/app.json', '{}');
+
+      runNest('build', dir);
+
+      expect(fileExists(path.join(dir, 'dist/main.js'))).toBe(true);
+      expect(fileExists(path.join(dir, 'dist/mail/welcome.hbs'))).toBe(true);
+      expect(fileExists(path.join(dir, 'dist/i18n/en/app.json'))).toBe(true);
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+});
+
 describe('Build Command (e2e)', () => {
   let tmpDir: string;
   let appPath: string;
