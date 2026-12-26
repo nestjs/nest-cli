@@ -108,7 +108,10 @@ describe('rspackDefaultsFactory', () => {
     );
 
     const rule = config.module.rules[0];
-    expect(rule.test).toEqual(/\.tsx?$/);
+    expect(rule.test.test('main.ts')).toBe(true);
+    expect(rule.test.test('component.tsx')).toBe(true);
+    expect(rule.test.test('value.mts')).toBe(true);
+    expect(rule.test.test('value.mjs')).toBe(false);
     expect(rule.use[0].loader).toBe('builtin:swc-loader');
   });
 
