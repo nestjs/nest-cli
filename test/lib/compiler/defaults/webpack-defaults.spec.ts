@@ -228,6 +228,33 @@ describe('webpackDefaultsFactory', () => {
       );
     });
 
+    it('should read baseUrl from a tsconfig.json with a BOM, comments and trailing commas', () => {
+      vi.mocked(fs.readFileSync).mockReturnValue(`\uFEFF{
+        // path aliases
+        "compilerOptions": {
+          "baseUrl": "./src-custom", /* relative to this file */
+        },
+      }`);
+
+      webpackDefaultsFactory(
+        '/abs/src',
+        'src',
+        'main',
+        false,
+        'tsconfig.json',
+        emptyPlugins,
+      );
+
+      const { TsconfigPathsPlugin } = (
+        requireFns['tsconfig-paths-webpack-plugin'] as any
+      )();
+      expect(TsconfigPathsPlugin).toHaveBeenCalledWith(
+        expect.objectContaining({
+          baseUrl: './src-custom',
+        }),
+      );
+    });
+
     it('should default baseUrl to "." if not present in tsconfig.json', () => {
       const mockReadFileSync = vi.mocked(fs.readFileSync);
       mockReadFileSync.mockReturnValue(
