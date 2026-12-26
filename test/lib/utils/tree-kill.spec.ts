@@ -266,7 +266,7 @@ describe('treeKillSync', () => {
     });
 
     it('should fall back to /proc on linux when ps exits non-zero', () => {
-      spawnSyncMock.mockReturnValue({ status: 127, stdout: '' });
+      spawnSyncMock.mockReturnValue({ status: 1, stdout: ' PID PPID\n' });
       const stats: Record<string, string> = {
         '/proc/100/stat': '100 (sh) S 1 100 100 0 -1 0',
         '/proc/200/stat': '200 (node) S 100 100 100 0 -1 0',
