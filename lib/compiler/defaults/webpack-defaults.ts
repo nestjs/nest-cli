@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { parse as parseJsonc } from 'jsonc-parser';
 import { createRequire } from 'module';
-import { join } from 'path';
+import { dirname, join, resolve } from 'path';
 import type { TsconfigPathsPlugin as TsconfigPathsPluginType } from 'tsconfig-paths-webpack-plugin';
 import type webpack from 'webpack';
 import type nodeExternals from 'webpack-node-externals';
@@ -65,7 +65,8 @@ function getBaseUrl(tsConfigFile: string) {
     const tsConfig = parseJsonc(content, [], {
       allowTrailingComma: true,
     });
-    return tsConfig?.compilerOptions?.baseUrl ?? '.';
+    const baseUrl = tsConfig?.compilerOptions?.baseUrl;
+    return baseUrl ? resolve(dirname(tsConfigFile), baseUrl) : '.';
   } catch {
     return '.';
   }

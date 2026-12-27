@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { resolve } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('fs', async (importOriginal) => {
@@ -223,16 +224,16 @@ describe('webpackDefaultsFactory', () => {
       )();
       expect(TsconfigPathsPlugin).toHaveBeenCalledWith(
         expect.objectContaining({
-          baseUrl: './src-custom',
+          baseUrl: resolve('src-custom'),
         }),
       );
     });
 
-    it('should read baseUrl from a tsconfig.json with a BOM, comments and trailing commas', () => {
+    it('should read baseUrl from a tsconfig.json with a BOM, comments and trailing commas, relative to its folder', () => {
       vi.mocked(fs.readFileSync).mockReturnValue(`\uFEFF{
         // path aliases
         "compilerOptions": {
-          "baseUrl": "./src-custom", /* relative to this file */
+          "baseUrl": "../../", /* relative to this file */
         },
       }`);
 
@@ -241,7 +242,7 @@ describe('webpackDefaultsFactory', () => {
         'src',
         'main',
         false,
-        'tsconfig.json',
+        'apps/api/tsconfig.app.json',
         emptyPlugins,
       );
 
@@ -250,7 +251,7 @@ describe('webpackDefaultsFactory', () => {
       )();
       expect(TsconfigPathsPlugin).toHaveBeenCalledWith(
         expect.objectContaining({
-          baseUrl: './src-custom',
+          baseUrl: process.cwd(),
         }),
       );
     });
