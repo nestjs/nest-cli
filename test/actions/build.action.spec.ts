@@ -1,3 +1,4 @@
+import { resolve } from 'path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { BuildAction } from '../../actions/build.action.js';
 import { Configuration } from '../../lib/configuration/index.js';
@@ -290,17 +291,26 @@ describe('BuildAction - Rspack', () => {
 
   describe('assets root', () => {
     // A monorepo app tsconfig, as `nest g app` writes it
-    const rootDirOfCopiedAssets = async (builder: string) => {
+    const monorepoTsConfig: Record<string, any> = {
+      options: { outDir: 'dist/apps/api', rootDir: '../..' },
+      fileNames: ['apps/api/src/main.ts'],
+    };
+    const tsConfigWithFileOutsideSrc: Record<string, any> = {
+      options: { outDir: 'dist' },
+      fileNames: ['src/main.ts', 'prisma.config.ts'],
+    };
+
+    const rootDirOfCopiedAssets = async (
+      builder: string,
+      tsConfig = monorepoTsConfig,
+    ) => {
       const copyAssets = vi.fn();
       (buildAction as any).createAssetsManager = vi.fn(() => ({
         copyAssets,
         closeWatchers: vi.fn().mockResolvedValue(undefined),
       }));
       (buildAction as any).tsConfigProvider = {
-        getByConfigFilename: vi.fn().mockReturnValue({
-          options: { outDir: 'dist/apps/api', rootDir: '../..' },
-          fileNames: ['apps/api/src/main.ts'],
-        }),
+        getByConfigFilename: vi.fn().mockReturnValue(tsConfig),
       };
       for (const method of ['runRspack', 'runWebpack', 'runSwc', 'runTsc']) {
         (buildAction as any)[method] = vi.fn();
@@ -323,6 +333,32 @@ describe('BuildAction - Rspack', () => {
         expect(await rootDirOfCopiedAssets(builder)).toBeDefined();
       },
     );
+
+    it('should copy the assets of an swc build relative to the source root that swc strips', async () => {
+      expect(
+        await rootDirOfCopiedAssets('swc', tsConfigWithFileOutsideSrc),
+      ).toBe(resolve('src'));
+    });
+
+    it('should use the source root of the swc app being built', async () => {
+      (buildAction as any).loader = {
+        load: vi
+          .fn()
+          .mockResolvedValue(
+            makeConfiguration({ projects: { api: { sourceRoot: 'api' } } }),
+          ),
+      };
+
+      expect(
+        await rootDirOfCopiedAssets('swc', tsConfigWithFileOutsideSrc),
+      ).toBe(resolve('api'));
+    });
+
+    it('should keep the common root of the files for a tsc build', async () => {
+      expect(
+        await rootDirOfCopiedAssets('tsc', tsConfigWithFileOutsideSrc),
+      ).toBe(resolve('.'));
+    });
   });
 
   describe('warnOnIgnoredLibraryAssets', () => {
