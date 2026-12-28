@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
+import { parse as parseJsonc } from 'jsonc-parser';
 import { createRequire } from 'module';
-import { join } from 'path';
+import { dirname, join, resolve } from 'path';
 import type { TsconfigPathsPlugin as TsconfigPathsPluginType } from 'tsconfig-paths-webpack-plugin';
 import type webpack from 'webpack';
 import type nodeExternals from 'webpack-node-externals';
@@ -59,8 +60,13 @@ function loadWebpackDeps() {
 
 function getBaseUrl(tsConfigFile: string) {
   try {
-    const { compilerOptions } = JSON.parse(readFileSync(tsConfigFile, 'utf8'));
-    return compilerOptions?.baseUrl ?? '.';
+    // A tsconfig may start with a BOM and contain comments and trailing commas
+    const content = readFileSync(tsConfigFile, 'utf8').replace(/^\uFEFF/, '');
+    const tsConfig = parseJsonc(content, [], {
+      allowTrailingComma: true,
+    });
+    const baseUrl = tsConfig?.compilerOptions?.baseUrl;
+    return baseUrl ? resolve(dirname(tsConfigFile), baseUrl) : '.';
   } catch {
     return '.';
   }
