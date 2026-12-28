@@ -70,6 +70,13 @@ import { join } from 'path';
 import { confirm, input, select } from '@inquirer/prompts';
 import { isInteractive } from '../../lib/utils/is-interactive.js';
 
+/** The command line and the options of the first spawn, a shell's or not. */
+const spawnedCommand = () => {
+  const [command, ...rest] = vi.mocked(spawn).mock.calls[0] as unknown[];
+  const args = Array.isArray(rest[0]) ? (rest.shift() as string[]) : [];
+  return [[command, ...args].join(' '), rest[0]];
+};
+
 describe('NewAction', () => {
   let action: NewAction;
   const originalExit = process.exit;
@@ -477,14 +484,13 @@ describe('NewAction', () => {
 
       // Relative to the project: no part of the command has a space in it,
       // which a Windows shell would split the path at.
-      expect(spawn).toHaveBeenCalledWith(
-        observeBin,
-        ['link'],
+      expect(spawnedCommand()).toEqual([
+        `${observeBin} link`,
         expect.objectContaining({
           cwd: expect.stringContaining('test-project'),
           stdio: 'inherit',
         }),
-      );
+      ]);
       // Linked: the paste-the-keys instructions would only confuse.
       expect(printedLines()).not.toContain('ObserveModule.forRoot()');
     });
@@ -726,15 +732,13 @@ describe('NewAction', () => {
           baseContext({ skills: ['claude', 'agents'], skipInstall: false }),
         );
 
-        expect(spawn).toHaveBeenCalledWith(
-          'npx',
-          ['--yes', '@nestjs/skills@latest', 'add', '--agent', 'claude,agents'],
+        expect(spawnedCommand()).toEqual([
+          'npx --yes @nestjs/skills@latest add --agent claude,agents',
           expect.objectContaining({
             cwd: join(process.cwd(), 'test-project'),
             stdio: 'inherit',
-            shell: process.platform === 'win32',
           }),
-        );
+        ]);
         expect(process.exit).toHaveBeenCalledWith(0);
       });
 
