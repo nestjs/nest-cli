@@ -219,11 +219,13 @@ describe('Webpack Compiler', () => {
         .mockReturnValueOnce('main')
         .mockReturnValueOnce('');
 
+      const tsOptions = { baseUrl: '/repo/src' };
+
       compiler.run(
         makeConfiguration(),
         'tsconfig.json',
         undefined,
-        makeExtras(),
+        makeExtras({ tsOptions }),
       );
 
       expect(vi.mocked(webpackDefaultsFactory)).toHaveBeenCalledWith(
@@ -237,6 +239,7 @@ describe('Webpack Compiler', () => {
           afterHooks: [],
           afterDeclarationsHooks: [],
         }),
+        tsOptions,
       );
     });
 
@@ -263,6 +266,7 @@ describe('Webpack Compiler', () => {
         false,
         absoluteTsconfigPath,
         expect.anything(),
+        undefined,
       );
     });
 
