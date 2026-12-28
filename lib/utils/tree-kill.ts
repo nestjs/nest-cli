@@ -1,4 +1,5 @@
 import { execSync, spawnSync } from 'child_process';
+import { readdirSync, readFileSync } from 'fs';
 
 export function treeKillSync(pid: number, signal?: string | number): void {
   if (process.platform === 'win32') {
@@ -24,8 +25,12 @@ function getAllPid(): {
     stdio: 'pipe',
   });
 
-  if (result.error || !result.stdout) {
-    return [];
+  if (
+    result.error ||
+    (result.status != null && result.status !== 0) ||
+    !result.stdout
+  ) {
+    return process.platform === 'linux' ? getAllPidFromProc() : [];
   }
 
   const rows = result.stdout.trim().split('\n').slice(1);
@@ -46,6 +51,40 @@ function getAllPid(): {
     .filter(<T>(input: null | undefined | T): input is T => {
       return input != null;
     });
+}
+
+function getAllPidFromProc(): { pid: number; ppid: number }[] {
+  let entries: string[];
+  try {
+    entries = readdirSync('/proc');
+  } catch {
+    return [];
+  }
+
+  const pids: { pid: number; ppid: number }[] = [];
+  for (const entry of entries) {
+    if (!/^\d+$/.test(entry)) {
+      continue;
+    }
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, 'utf-8');
+      const closeParen = stat.lastIndexOf(')');
+      if (closeParen === -1) {
+        continue;
+      }
+      const fields = stat
+        .slice(closeParen + 1)
+        .trim()
+        .split(/\s+/);
+      if (fields.length >= 2 && /^\d+$/.test(fields[1])) {
+        pids.push({ pid: Number(entry), ppid: Number(fields[1]) });
+      }
+    } catch {
+      // Ignore processes that exit or cannot be read mid-scan.
+    }
+  }
+
+  return pids;
 }
 
 function getAllChildren(pid: number) {
