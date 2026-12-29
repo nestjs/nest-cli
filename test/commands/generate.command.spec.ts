@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +16,12 @@ vi.mock('../../lib/schematics/index.js', async () => {
       create: () => ({
         getSchematics: () => [
           { name: 'controller', alias: 'co', description: 'A controller' },
+          {
+            name: 'library',
+            alias: 'lib',
+            description:
+              'Generate a new library within a monorepo, and add its path alias',
+          },
         ],
       }),
     },
@@ -316,6 +323,72 @@ describe('GenerateCommand', () => {
       expect(description).toBe('Generate a Nest element.');
       expect(loadConfiguration).not.toHaveBeenCalled();
     });
+  });
+
+  describe('help', () => {
+    const TABLE_WIDTH = 93;
+    const argv = process.argv;
+    const originalColumns = process.stdout.columns;
+    const originalIsTTY = process.stdout.isTTY;
+
+    const setTerminal = (columns: number | undefined) => {
+      Object.defineProperty(process.stdout, 'columns', {
+        value: columns,
+        configurable: true,
+      });
+      Object.defineProperty(process.stdout, 'isTTY', {
+        value: columns !== undefined,
+        configurable: true,
+      });
+    };
+
+    const printHelp = async (columns: number | undefined) => {
+      setTerminal(columns);
+      process.argv = ['node', 'nest', 'g', '--help'];
+      const program = await buildProgram(action);
+      return stripVTControlCharacters(
+        program.commands[0].helpInformation(),
+      ).split('\n');
+    };
+
+    afterEach(() => {
+      process.argv = argv;
+      Object.defineProperty(process.stdout, 'columns', {
+        value: originalColumns,
+        configurable: true,
+      });
+      Object.defineProperty(process.stdout, 'isTTY', {
+        value: originalIsTTY,
+        configurable: true,
+      });
+    });
+
+    it.each([TABLE_WIDTH, 200])(
+      'prints the schematics as a table when it fits (%s columns)',
+      async (columns) => {
+        const table = (await printHelp(columns)).filter((line) =>
+          /[│┌└]/.test(line),
+        );
+
+        expect(table).toHaveLength(5);
+        for (const line of table) {
+          expect(line).toMatch(/^ {4}[│┌└].*[│┐┘]$/);
+          expect(line).toHaveLength(TABLE_WIDTH);
+        }
+      },
+    );
+
+    it.each([60, 80, TABLE_WIDTH - 1, undefined])(
+      'prints the schematics as a list when the table does not fit (%s columns)',
+      async (columns) => {
+        const help = await printHelp(columns);
+
+        expect(help.join('\n')).not.toMatch(/[│┌└]/);
+        expect(help).toContain('    controller co');
+        expect(help).toContain('      A controller');
+        expect(help).toContain('    library lib');
+      },
+    );
   });
 
   describe('failures', () => {
