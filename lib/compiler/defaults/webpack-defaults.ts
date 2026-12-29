@@ -1,12 +1,12 @@
-import { readFileSync } from 'fs';
-import { parse as parseJsonc } from 'jsonc-parser';
 import { createRequire } from 'module';
-import { dirname, join, resolve } from 'path';
+import { join } from 'path';
 import type { TsconfigPathsPlugin as TsconfigPathsPluginType } from 'tsconfig-paths-webpack-plugin';
+import type * as ts from 'typescript';
 import type webpack from 'webpack';
 import type nodeExternals from 'webpack-node-externals';
 import { defaultTsconfigFilename } from '../../configuration/defaults.js';
 import { appendTsExtension } from '../helpers/append-extension.js';
+import { resolveBaseUrl } from '../hooks/tsconfig-paths.hook.js';
 import { MultiNestCompilerPlugins } from '../plugins/plugins-loader.js';
 import { isMissingLazyImport } from './lazy-imports.js';
 
@@ -58,20 +58,6 @@ function loadWebpackDeps() {
   });
 }
 
-function getBaseUrl(tsConfigFile: string) {
-  try {
-    // A tsconfig may start with a BOM and contain comments and trailing commas
-    const content = readFileSync(tsConfigFile, 'utf8').replace(/^\uFEFF/, '');
-    const tsConfig = parseJsonc(content, [], {
-      allowTrailingComma: true,
-    });
-    const baseUrl = tsConfig?.compilerOptions?.baseUrl;
-    return baseUrl ? resolve(dirname(tsConfigFile), baseUrl) : '.';
-  } catch {
-    return '.';
-  }
-}
-
 export const webpackDefaultsFactory = (
   sourceRoot: string,
   relativeSourceRoot: string,
@@ -79,6 +65,7 @@ export const webpackDefaultsFactory = (
   isDebugEnabled = false,
   tsConfigFile = defaultTsconfigFilename,
   plugins: MultiNestCompilerPlugins,
+  tsOptions: ts.CompilerOptions = {},
 ): webpack.Configuration => {
   const {
     webpack: wp,
@@ -130,7 +117,7 @@ export const webpackDefaultsFactory = (
       plugins: [
         new TsconfigPathsPlugin({
           configFile: tsConfigFile,
-          baseUrl: getBaseUrl(tsConfigFile),
+          baseUrl: resolveBaseUrl(tsOptions),
         }),
       ],
     },
