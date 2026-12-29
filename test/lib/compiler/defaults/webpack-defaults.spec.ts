@@ -1,13 +1,7 @@
-import * as fs from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, resolve } from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('fs', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('fs')>();
-  return {
-    ...actual,
-    readFileSync: vi.fn(),
-  };
-});
 
 // Hoisted module mocks. Each test resets the implementation of these
 // functions to simulate either a successful require (mock module returned)
@@ -44,7 +38,9 @@ vi.mock('module', async (importOriginal) => {
 
 // Import AFTER vi.mock so the factory uses the mocked createRequire.
 import { webpackDefaultsFactory } from '../../../../lib/compiler/defaults/webpack-defaults.js';
+import { TsConfigProvider } from '../../../../lib/compiler/helpers/tsconfig-provider.js';
 import { MultiNestCompilerPlugins } from '../../../../lib/compiler/plugins/plugins-loader.js';
+import { TypeScriptBinaryLoader } from '../../../../lib/compiler/typescript-loader.js';
 
 const emptyPlugins: MultiNestCompilerPlugins = {
   beforeHooks: [],
@@ -198,85 +194,84 @@ describe('webpackDefaultsFactory', () => {
       // IgnorePlugin only
       expect((config.plugins as any[]).length).toBe(1);
     });
+  });
 
-    it('should pass baseUrl from tsconfig.json to TsconfigPathsPlugin', () => {
-      const mockReadFileSync = vi.mocked(fs.readFileSync);
-      mockReadFileSync.mockReturnValue(
-        JSON.stringify({
-          compilerOptions: {
-            baseUrl: './src-custom',
-          },
-        }),
+  describe('path aliases', () => {
+    const paths = '"paths": { "@lib/*": ["./lib/*"] }';
+    let root: string;
+
+    beforeEach(() => {
+      root = mkdtempSync(join(tmpdir(), 'nest-webpack-defaults-'));
+      mkdirSync(join(root, 'apps', 'api'), { recursive: true });
+    });
+
+    afterEach(() => {
+      rmSync(root, { recursive: true, force: true });
+    });
+
+    it.each([
+      {
+        name: 'the "baseUrl" of a base config with a BOM, comments and trailing commas',
+        files: {
+          'tsconfig.json': `\uFEFF{
+            // path aliases
+            "compilerOptions": { "baseUrl": "./src", ${paths}, },
+          }`,
+          'tsconfig.build.json': '{ "extends": "./tsconfig.json" }',
+        },
+        expected: 'src',
+      },
+      {
+        name: 'the folder of a base config without a "baseUrl"',
+        files: {
+          'tsconfig.json': `{ "compilerOptions": { ${paths} } }`,
+          'apps/api/tsconfig.json': '{ "extends": "../../tsconfig.json" }',
+        },
+        expected: '.',
+      },
+      {
+        name: 'the folder of the tsconfig itself without a "baseUrl"',
+        files: {
+          'apps/api/tsconfig.app.json': `{ "compilerOptions": { ${paths} } }`,
+        },
+        expected: 'apps/api',
+      },
+    ])('should be relative to $name', ({ files, expected }) => {
+      for (const [file, content] of Object.entries(files)) {
+        writeFileSync(join(root, file), content);
+      }
+
+      expect(getBaseUrl(Object.keys(files).at(-1)!)).toBe(
+        resolve(root, expected),
       );
+    });
+
+    it('should be relative to the working directory without "paths" and "baseUrl"', () => {
+      writeFileSync(join(root, 'tsconfig.json'), '{}');
+
+      expect(getBaseUrl('tsconfig.json')).toBe(process.cwd());
+    });
+
+    function getBaseUrl(file: string) {
+      const tsConfigFile = join(root, file);
+      const { options } = new TsConfigProvider(
+        new TypeScriptBinaryLoader(),
+      ).getByConfigFilename(tsConfigFile);
 
       webpackDefaultsFactory(
         '/abs/src',
         'src',
         'main',
         false,
-        'tsconfig.json',
+        tsConfigFile,
         emptyPlugins,
+        options,
       );
 
-      const { TsconfigPathsPlugin } = (
-        requireFns['tsconfig-paths-webpack-plugin'] as any
-      )();
-      expect(TsconfigPathsPlugin).toHaveBeenCalledWith(
-        expect.objectContaining({
-          baseUrl: './src-custom',
-        }),
-      );
-    });
-
-    it('should default baseUrl to "." if not present in tsconfig.json', () => {
-      const mockReadFileSync = vi.mocked(fs.readFileSync);
-      mockReadFileSync.mockReturnValue(
-        JSON.stringify({
-          compilerOptions: {},
-        }),
-      );
-
-      webpackDefaultsFactory(
-        '/abs/src',
-        'src',
-        'main',
-        false,
-        'tsconfig.json',
-        emptyPlugins,
-      );
-
-      const { TsconfigPathsPlugin } = (
-        requireFns['tsconfig-paths-webpack-plugin'] as any
-      )();
-      expect(TsconfigPathsPlugin).toHaveBeenCalledWith(
-        expect.objectContaining({
-          baseUrl: '.',
-        }),
-      );
-    });
-
-    it('should default baseUrl to "." if tsconfig.json is invalid JSON', () => {
-      const mockReadFileSync = vi.mocked(fs.readFileSync);
-      mockReadFileSync.mockReturnValue('invalid json');
-
-      webpackDefaultsFactory(
-        '/abs/src',
-        'src',
-        'main',
-        false,
-        'tsconfig.json',
-        emptyPlugins,
-      );
-
-      const { TsconfigPathsPlugin } = (
-        requireFns['tsconfig-paths-webpack-plugin'] as any
-      )();
-      expect(TsconfigPathsPlugin).toHaveBeenCalledWith(
-        expect.objectContaining({
-          baseUrl: '.',
-        }),
-      );
-    });
+      const { TsconfigPathsPlugin } =
+        requireFns['tsconfig-paths-webpack-plugin']();
+      return resolve(TsconfigPathsPlugin.mock.calls[0][0].baseUrl);
+    }
   });
 
   describe('error handling for missing peer dependencies', () => {

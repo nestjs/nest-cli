@@ -1,11 +1,12 @@
-import { readFileSync } from 'fs';
 import { createRequire } from 'module';
 import { join } from 'path';
 import type { TsconfigPathsPlugin as TsconfigPathsPluginType } from 'tsconfig-paths-webpack-plugin';
+import type * as ts from 'typescript';
 import type webpack from 'webpack';
 import type nodeExternals from 'webpack-node-externals';
 import { defaultTsconfigFilename } from '../../configuration/defaults.js';
 import { appendTsExtension } from '../helpers/append-extension.js';
+import { resolveBaseUrl } from '../hooks/tsconfig-paths.hook.js';
 import { MultiNestCompilerPlugins } from '../plugins/plugins-loader.js';
 import { TypeScriptBinaryLoader } from '../typescript-loader.js';
 import type { NativeWebpackPlugins } from '../webpack/native-webpack-plugins.js';
@@ -69,15 +70,6 @@ function loadWebpackDeps() {
   });
 }
 
-function getBaseUrl(tsConfigFile: string) {
-  try {
-    const { compilerOptions } = JSON.parse(readFileSync(tsConfigFile, 'utf8'));
-    return compilerOptions?.baseUrl ?? '.';
-  } catch {
-    return '.';
-  }
-}
-
 export const webpackDefaultsFactory = (
   sourceRoot: string,
   relativeSourceRoot: string,
@@ -85,6 +77,7 @@ export const webpackDefaultsFactory = (
   isDebugEnabled = false,
   tsConfigFile = defaultTsconfigFilename,
   plugins: MultiNestCompilerPlugins,
+  tsOptions: ts.CompilerOptions = {},
   native?: { plugins?: NativeWebpackPlugins },
 ): webpack.Configuration => {
   const {
@@ -153,7 +146,7 @@ export const webpackDefaultsFactory = (
       plugins: [
         new TsconfigPathsPlugin({
           configFile: tsConfigFile,
-          baseUrl: getBaseUrl(tsConfigFile),
+          baseUrl: resolveBaseUrl(tsOptions),
         }),
       ],
     },

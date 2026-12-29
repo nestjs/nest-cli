@@ -19,6 +19,7 @@ import { getValueOrDefault } from './helpers/get-value-or-default.js';
 import type { WatchRestartHooks } from './interfaces/watch-restart-hooks.interface.js';
 import { PluginsLoader } from './plugins/plugins-loader.js';
 import { NativeWebpackPlugins } from './webpack/native-webpack-plugins.js';
+import type * as ts from 'typescript';
 import type webpack from 'webpack';
 
 const WEBPACK_DEPRECATION_MSG =
@@ -75,6 +76,7 @@ export type WebpackCompilerExtras = WatchRestartHooks & {
     WebpackConfigFactoryOrConfig | WebpackConfigFactoryOrConfig[];
   debug?: boolean;
   watchMode?: boolean;
+  tsOptions?: ts.CompilerOptions;
 };
 
 export class WebpackCompiler extends BaseCompiler<WebpackCompilerExtras> {
@@ -138,6 +140,7 @@ export class WebpackCompiler extends BaseCompiler<WebpackCompilerExtras> {
       extras.debug ?? false,
       configPath,
       plugins,
+      extras.tsOptions,
       isNative
         ? {
             plugins:

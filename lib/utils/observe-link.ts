@@ -1,11 +1,11 @@
 import { confirm } from '@inquirer/prompts';
 import ansis from 'ansis';
-import { spawn } from 'child_process';
 import * as fs from 'fs';
 import { join } from 'path';
 import { MESSAGES } from '../ui/index.js';
 import { gracefullyExitOnPromptError } from './gracefully-exit-on-prompt-error.js';
 import { isInteractive } from './is-interactive.js';
+import { runCommand } from './run-command.js';
 
 const OBSERVE_PACKAGE = '@nestjs/observe';
 
@@ -41,18 +41,9 @@ export const offerObserveLink = async (dir: string): Promise<boolean> => {
     return false;
   }
 
-  // Run by its path inside the project rather than an absolute one: Windows
-  // needs a shell for a `.cmd`, and a shell splits an unquoted path at its
-  // first space - `C:\Users\Jane Doe\...`.
-  return new Promise<boolean>((resolve) => {
-    const child = spawn(bin, ['link'], {
-      cwd,
-      stdio: 'inherit',
-      shell: process.platform === 'win32',
-    });
-    child.on('error', () => resolve(false));
-    child.on('exit', (code) => resolve(code === 0));
-  });
+  // Run by its path inside the project rather than an absolute one, which may
+  // have a space in it: `C:\Users\Jane Doe\...`.
+  return runCommand(bin, ['link'], cwd);
 };
 
 /**

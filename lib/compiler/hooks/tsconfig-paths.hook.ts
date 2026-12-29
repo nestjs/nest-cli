@@ -174,7 +174,7 @@ export function tsconfigPathsBeforeHookFactory(
  * "pathsBasePath" only for a config that sets "paths", so a project without
  * aliases keeps the old fallback.
  */
-function resolveBaseUrl(compilerOptions: ts.CompilerOptions): string {
+export function resolveBaseUrl(compilerOptions: ts.CompilerOptions): string {
   if (compilerOptions.baseUrl) {
     return compilerOptions.baseUrl;
   }

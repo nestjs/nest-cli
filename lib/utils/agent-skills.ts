@@ -1,7 +1,7 @@
 import ansis from 'ansis';
-import { spawn } from 'child_process';
 import { join } from 'path';
 import { MESSAGES } from '../ui/index.js';
+import { runCommand } from './run-command.js';
 
 /**
  * Where coding agents load project skills from, under the names the
@@ -70,21 +70,11 @@ export const installAgentSkills = async (
   console.info();
   console.info(MESSAGES.AGENT_SKILLS_INSTALLATION_IN_PROGRESS);
 
-  const installed = await new Promise<boolean>((resolve) => {
-    // `npx` is a `.cmd` on Windows, which only a shell runs. No argument has
-    // a space in it, so the shell has nothing to split.
-    const child = spawn(
-      'npx',
-      ['--yes', SKILLS_PACKAGE, 'add', '--agent', targets.join(',')],
-      {
-        cwd: join(process.cwd(), dir),
-        stdio: 'inherit',
-        shell: process.platform === 'win32',
-      },
-    );
-    child.on('error', () => resolve(false));
-    child.on('exit', (code) => resolve(code === 0));
-  });
+  const installed = await runCommand(
+    'npx',
+    ['--yes', SKILLS_PACKAGE, 'add', '--agent', targets.join(',')],
+    join(process.cwd(), dir),
+  );
 
   if (!installed) {
     printAgentSkillsNextSteps(
