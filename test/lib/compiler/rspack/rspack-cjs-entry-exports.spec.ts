@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { rspack } from '@rspack/core';
+import { ModuleKind } from 'typescript';
 import { afterEach, describe, expect, it } from 'vitest';
 import { rspackDefaultsFactory } from '../../../../lib/compiler/defaults/rspack-defaults.js';
 import { MultiNestCompilerPlugins } from '../../../../lib/compiler/plugins/plugins-loader.js';
@@ -16,16 +17,23 @@ afterEach(() => {
   }
 });
 
-async function buildCjsEntry(source: string): Promise<string> {
+async function buildCjsEntry(
+  source: string,
+  dependencies: Record<string, string> = {},
+  moduleMode: 'commonjs' | 'nodenext' = 'commonjs',
+): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), 'nest-rspack-cjs-'));
   tempDirs.push(dir);
   const sourceRoot = join(dir, 'apps', 'admin', 'src');
   mkdirSync(sourceRoot, { recursive: true });
   writeFileSync(join(sourceRoot, 'main.ts'), source);
+  for (const [name, contents] of Object.entries(dependencies)) {
+    writeFileSync(join(sourceRoot, name), contents);
+  }
   const tsconfigPath = join(dir, 'tsconfig.json');
   writeFileSync(
     tsconfigPath,
-    JSON.stringify({ compilerOptions: { module: 'commonjs' } }),
+    JSON.stringify({ compilerOptions: { module: moduleMode } }),
   );
 
   const plugins: MultiNestCompilerPlugins = {
@@ -41,6 +49,8 @@ async function buildCjsEntry(source: string): Promise<string> {
     false,
     tsconfigPath,
     plugins,
+    false,
+    moduleMode === 'nodenext' ? { module: ModuleKind.NodeNext } : undefined,
   );
   config.output.path = join(dir, 'dist');
   config.plugins = [];
@@ -71,5 +81,15 @@ describe('rspackDefaultsFactory (CJS entry exports)', () => {
       'const bootstrap = () => undefined; bootstrap();',
     );
     expect(require(output)).toEqual({});
+  });
+
+  it('transpiles .mts sources resolved from a .mjs import', async () => {
+    const output = await buildCjsEntry(
+      'export { value } from "./value.mjs";',
+      { 'value.mts': 'export const value: string = "ready";' },
+      'nodenext',
+    );
+
+    expect(require(output).value).toBe('ready');
   });
 });
