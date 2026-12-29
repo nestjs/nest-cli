@@ -17,6 +17,9 @@ import { isMissingLazyImport } from './lazy-imports.js';
 
 const require = createRequire(import.meta.url);
 
+export const RSPACK_INSTALL_COMMAND =
+  'npm install --save-dev @rspack/core webpack-node-externals fork-ts-checker-webpack-plugin';
+
 function loadRspackDeps() {
   try {
     const rspack = require('@rspack/core');
@@ -39,7 +42,7 @@ function loadRspackDeps() {
       'webpack-node-externals';
     throw new Error(
       `The "${pkg}" package is required when using the rspack compiler but could not be found. ` +
-        `Please install it:\n\n  npm install --save-dev @rspack/core webpack-node-externals\n`,
+        `Please install it:\n\n  ${RSPACK_INSTALL_COMMAND}\n`,
       { cause: e },
     );
   }
