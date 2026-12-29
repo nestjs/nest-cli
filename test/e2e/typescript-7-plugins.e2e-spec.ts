@@ -109,6 +109,7 @@ describe('Nest compiler plugins with TypeScript 7 (e2e)', () => {
         {
           name: { type: 'string', description: 'What it is called' },
           size: { type: 'string', enum: ['small', 'large'] },
+          mood: { type: 'string', enum: ['sleepy', 'angry'] },
           owner: { $ref: '#/components/schemas/OwnerDto' },
         },
       );
@@ -185,6 +186,10 @@ const FILES: Record<string, string> = {
 export enum Kind { Indoor = 'indoor', Outdoor = 'outdoor' }
 export type Size = 'small' | 'large';
 export type Maybe<T> = T | null;
+export const Mood = { Sleepy: 'sleepy', Angry: 'angry' } as const;
+export type Mood = (typeof Mood)[keyof typeof Mood];
+export const FOOD = ['meat', 'fish'] as const;
+export interface Settings { play: 'rough' | 'gentle' }
 `,
 
   'src/owner.dto.ts': `
@@ -197,7 +202,7 @@ export class OwnerDto {
   'src/cat.dto.ts': `
 import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
 import { OwnerDto } from './owner.dto.js';
-import { Kind, Maybe, Size } from './shared.js';
+import { FOOD, Kind, Maybe, Mood, Settings, Size } from './shared.js';
 
 /** A cat */
 export class CatDto {
@@ -211,6 +216,11 @@ export class CatDto {
   kind: Kind = Kind.Indoor;
   kinds?: Kind[];
   size: Size;
+  mood: Mood;
+  food: (typeof FOOD)[number][];
+  play: Settings['play'];
+  place: Maybe<'roof' | 'garden'>;
+  sortBy: keyof OwnerDto;
   score: -1 | 0 | 1;
   nickname: string | null;
   owner: OwnerDto;
@@ -218,6 +228,7 @@ export class CatDto {
   lost: Maybe<string>;
   labels: Record<string, string>;
   position: { x: number; y?: number };
+  corner: [number, number];
   born: Date;
   anything: unknown;
   @ApiHideProperty() secret: string;
@@ -253,6 +264,7 @@ import { OwnerModel } from './owner.model.js';
 import { Kind } from './shared.js';
 
 registerEnumType(Kind, { name: 'Kind' });
+const getKind = () => Kind;
 
 /** A cat */
 @ObjectType()
@@ -263,6 +275,7 @@ export class CatModel {
   /** @deprecated ask the owner */
   age?: number;
   kind: Kind;
+  @Field(getKind) other: Kind;
   owner: OwnerModel;
   friends?: CatModel[];
   @HideField() secret: string;

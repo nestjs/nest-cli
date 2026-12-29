@@ -552,7 +552,7 @@ function createTypeChecker(
                 .get('getTypeArguments', this.native.id, this.native)
                 .map(wrapType),
               getWrittenTypeArguments(
-                this.typeNode ?? this.aliasSymbol?.declarations[0]?.type,
+                this.typeNode ?? getAliasedTypeNode(this.aliasSymbol),
               ),
             )
           : undefined,
@@ -633,7 +633,7 @@ function createTypeChecker(
       '',
       0,
       ...getWrittenLiterals(
-        union.typeNode ?? union.aliasSymbol?.declarations[0]?.type,
+        union.typeNode ?? getAliasedTypeNode(union.aliasSymbol),
       ),
     ];
     const rank = ({ value }: ClassicType) => {
@@ -643,6 +643,7 @@ function createTypeChecker(
     return [...members].sort((a, b) => rank(a) - rank(b));
   };
 
+  /** The literals of a type or of a constant, in the order of the source. */
   const getWrittenLiterals = (
     node: any,
     seen = new Set<any>(),
@@ -651,36 +652,97 @@ function createTypeChecker(
       return [];
     }
     seen.add(node);
+    const visit = (...nodes: any[]) =>
+      nodes.flatMap((item) => getWrittenLiterals(item, seen));
+    const visitDeclaration = (symbol: ClassicSymbol | undefined) => {
+      const { type, initializer } = getValueDeclaration(symbol) ?? {};
+      return visit(type, initializer);
+    };
+
     switch (node.kind) {
-      case SyntaxKind.ParenthesizedType:
-        return getWrittenLiterals(node.type, seen);
+      case SyntaxKind.StringLiteral:
+      case SyntaxKind.NoSubstitutionTemplateLiteral:
+        return [node.text];
+      case SyntaxKind.NumericLiteral:
+        return [Number(node.text)];
+      case SyntaxKind.PrefixUnaryExpression:
+        // TypeScript 6 comes across the positive number first.
+        return visit(node.operand).flatMap((value) => [value, -value]);
+      case SyntaxKind.LiteralType:
+        return visit(node.literal);
       case SyntaxKind.UnionType:
-        return [...node.types].flatMap((item) =>
-          getWrittenLiterals(item, seen),
+        return visit(...node.types);
+      case SyntaxKind.TupleType:
+      case SyntaxKind.ArrayLiteralExpression:
+        return visit(...node.elements);
+      case SyntaxKind.TypeLiteral:
+        return visit(...node.members);
+      case SyntaxKind.ObjectLiteralExpression:
+        return visit(...node.properties);
+      case SyntaxKind.ParenthesizedType:
+      case SyntaxKind.NamedTupleMember:
+      case SyntaxKind.PropertySignature:
+        return visit(node.type);
+      case SyntaxKind.PropertyAssignment:
+        return visit(node.initializer);
+      case SyntaxKind.AsExpression:
+      case SyntaxKind.SatisfiesExpression:
+        return visit(node.expression, node.type);
+      case SyntaxKind.ParenthesizedExpression:
+      case SyntaxKind.SpreadElement:
+      case SyntaxKind.SpreadAssignment:
+        return visit(node.expression);
+      case SyntaxKind.Identifier:
+      case SyntaxKind.PropertyAccessExpression:
+        return visitDeclaration(getSymbol(node));
+      case SyntaxKind.TypeQuery:
+        return visitDeclaration(getSymbol(node.exprName));
+      case SyntaxKind.TypeReference:
+        return visit(
+          getAliasedTypeNode(getSymbol(node.typeName)),
+          ...(node.typeArguments ?? []),
         );
-      case SyntaxKind.LiteralType: {
-        const { literal } = node;
-        if (literal.kind === SyntaxKind.PrefixUnaryExpression) {
-          // TypeScript 6 comes across the positive number first.
-          const value = Number(literal.operand.text);
-          return [value, -value];
-        }
-        return literal.kind === SyntaxKind.NumericLiteral
-          ? [Number(literal.text)]
-          : [literal.text];
-      }
-      case SyntaxKind.TypeReference: {
-        const symbol = resolveAlias(
-          typeChecker.getSymbolAtLocation(node.typeName),
-        );
-        return symbol && symbol.flags & SymbolFlags.TypeAlias
-          ? getWrittenLiterals(symbol.declarations[0].type, seen)
+      case SyntaxKind.TypeOperator:
+        return node.operator === SyntaxKind.KeyOfKeyword
+          ? getPropertyKeys(node.type)
+          : visit(node.type);
+      case SyntaxKind.IndexedAccessType: {
+        const keys = visit(node.indexType);
+        const properties = keys.length
+          ? getProperties(node.objectType).filter(({ name }) =>
+              keys.some((key) => String(key) === name),
+            )
           : [];
+        return properties.length
+          ? properties.flatMap(visitDeclaration)
+          : visit(node.objectType);
       }
       default:
         return [];
     }
   };
+
+  const getProperties = (node: any): ClassicSymbol[] =>
+    typeChecker.getTypeFromTypeNode(node).getProperties();
+
+  const getPropertyKeys = (node: any): Array<string | number> =>
+    getProperties(node).flatMap(({ name }) =>
+      String(Number(name)) === name ? [Number(name), name] : [name],
+    );
+
+  const getSymbol = (node: any): ClassicSymbol | undefined =>
+    resolveAlias(typeChecker.getSymbolAtLocation(node));
+
+  /** A type and a constant can share a name, and so a symbol. */
+  const getAliasedTypeNode = (symbol: ClassicSymbol | undefined): any =>
+    symbol?.declarations.find(
+      ({ kind }: any) => kind === SyntaxKind.TypeAliasDeclaration,
+    )?.type;
+
+  const getValueDeclaration = (symbol: ClassicSymbol | undefined): any =>
+    symbol?.declarations.find(
+      ({ kind }: any) => kind !== SyntaxKind.TypeAliasDeclaration,
+    );
 
   /** The nodes between "<" and ">", or the one before "[]". */
   const getWrittenTypeArguments = (node: any): any[] => {
@@ -690,17 +752,12 @@ function createTypeChecker(
         return getWrittenTypeArguments(node.type);
       case SyntaxKind.ArrayType:
         return [node.elementType];
-      case SyntaxKind.TypeReference: {
-        if (node.typeArguments) {
-          return [...node.typeArguments];
-        }
-        const symbol = resolveAlias(
-          typeChecker.getSymbolAtLocation(node.typeName),
-        );
-        return symbol && symbol.flags & SymbolFlags.TypeAlias
-          ? getWrittenTypeArguments(symbol.declarations[0].type)
-          : [];
-      }
+      case SyntaxKind.TypeReference:
+        return node.typeArguments
+          ? [...node.typeArguments]
+          : getWrittenTypeArguments(
+              getAliasedTypeNode(getSymbol(node.typeName)),
+            );
       default:
         return [];
     }
@@ -713,7 +770,7 @@ function createTypeChecker(
     return types;
   };
 
-  const resolveAlias = (symbol: ClassicSymbol) =>
+  const resolveAlias = (symbol: ClassicSymbol | undefined) =>
     symbol && symbol.flags & SymbolFlags.Alias
       ? typeChecker.getAliasedSymbol(symbol)
       : symbol;
@@ -733,6 +790,8 @@ function createTypeChecker(
     kind === SyntaxKind.ArrayType ||
     kind === SyntaxKind.TypeOperator ||
     kind === SyntaxKind.TypeReference ||
+    kind === SyntaxKind.IndexedAccessType ||
+    kind === SyntaxKind.TypeQuery ||
     kind === SyntaxKind.ParenthesizedType;
 
   const typeChecker = strict('typeChecker', {
