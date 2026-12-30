@@ -71,19 +71,26 @@ describe('treeKillSync', () => {
       expect(processKillSpy).not.toHaveBeenCalled();
     });
 
-    it('should swallow a taskkill error when the process is not found (status 128)', () => {
-      execSyncMock.mockImplementation(() => {
-        throw Object.assign(new Error('Command failed: taskkill'), {
-          status: 128,
+    it.each([128, 255])(
+      'should swallow a taskkill error with status %i when the process has exited',
+      (status) => {
+        execSyncMock.mockImplementation(() => {
+          throw Object.assign(new Error('Command failed: taskkill'), {
+            status,
+          });
         });
-      });
+        processKillSpy.mockImplementation(() => {
+          throw Object.assign(new Error('No such process'), { code: 'ESRCH' });
+        });
 
-      expect(() => treeKillSync(1234)).not.toThrow();
-      expect(execSyncMock).toHaveBeenCalledTimes(1);
-    });
+        expect(() => treeKillSync(1234)).not.toThrow();
+        expect(execSyncMock).toHaveBeenCalledTimes(1);
+        expect(processKillSpy).toHaveBeenCalledExactlyOnceWith(1234, 0);
+      },
+    );
 
-    it.each([1, 5])(
-      'should rethrow a taskkill error with status %i',
+    it.each([1, 5, 255])(
+      'should rethrow a taskkill error with status %i when the process is running',
       (status) => {
         execSyncMock.mockImplementation(() => {
           throw Object.assign(new Error('taskkill failed'), { status });
