@@ -17,6 +17,7 @@ import {
   askForProjectName,
   getSpecFileSuffix,
   hasTestingPackage,
+  isProjectSchematic,
   moveDefaultProjectToStart,
   shouldAskForProject,
   shouldGenerateFlat,
@@ -146,7 +147,9 @@ const generateFiles = async (context: GenerateCommandContext) => {
     'generateOptions.baseDir',
     appName,
   );
-  if (baseDir) {
+  // `sub-app` moves the whole source root to the apps folder when it converts
+  // the workspace to a monorepo, so it needs the root itself, not `baseDir`.
+  if (baseDir && !isProjectSchematic(schematic)) {
     sourceRoot = path.join(sourceRoot, baseDir);
   }
 

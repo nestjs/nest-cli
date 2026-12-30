@@ -6,13 +6,23 @@ import { Configuration, ProjectConfiguration } from '../configuration/index.js';
 import { generateSelect } from '../questions/questions.js';
 import { gracefullyExitOnPromptError } from './gracefully-exit-on-prompt-error.js';
 
+/**
+ * Schematics that add a project to the workspace instead of generating code
+ * inside an existing one.
+ */
+const PROJECT_SCHEMATICS = ['app', 'sub-app', 'library', 'lib'];
+
+export function isProjectSchematic(schematic: string): boolean {
+  return PROJECT_SCHEMATICS.includes(schematic);
+}
+
 export function shouldAskForProject(
   schematic: string,
   configurationProjects: { [key: string]: ProjectConfiguration },
   appName: string,
 ) {
   return (
-    ['app', 'sub-app', 'library', 'lib'].includes(schematic) === false &&
+    !isProjectSchematic(schematic) &&
     configurationProjects &&
     Object.entries(configurationProjects).length !== 0 &&
     !appName
