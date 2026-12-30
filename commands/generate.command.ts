@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { bold, cyan, green } from 'ansis';
 import Table, { TableConstructorOptions } from 'cli-table3';
 import { Command } from 'commander';
@@ -114,26 +115,37 @@ export class GenerateCommand extends AbstractCommand {
     return (
       'Generate a Nest element.\n' +
       `  Schematics available on ${bold(collection)} collection:\n` +
-      this.buildSchematicsListAsTable(await this.getSchematics(collection))
+      this.buildSchematicsList(await this.getSchematics(collection))
     );
+  }
+
+  private buildSchematicsList(schematics: Schematic[]): string {
+    const table = this.buildSchematicsListAsTable(schematics);
+    const tableWidth = stripVTControlCharacters(table).indexOf('\n');
+
+    // Commander wraps the lines that are wider than the terminal (80 columns
+    // when the output is not a terminal), which would tear the table apart
+    return tableWidth > (process.stdout.columns ?? 80)
+      ? this.buildSchematicsListAsText(schematics)
+      : table;
+  }
+
+  private buildSchematicsListAsText(schematics: Schematic[]): string {
+    const leftMargin = '    ';
+    return schematics
+      .map((schematic) => {
+        const header = `${leftMargin}${green(schematic.name)} ${cyan(
+          schematic.alias,
+        )}`;
+        return schematic.description
+          ? `${header}\n${leftMargin}  ${schematic.description}`
+          : header;
+      })
+      .join('\n');
   }
 
   private buildSchematicsListAsTable(schematics: Schematic[]): string {
     const leftMargin = '    ';
-
-    if ((process.stdout.columns ?? 80) < 80) {
-      return schematics
-        .map((schematic) => {
-          const header = `${leftMargin}${green(schematic.name)} ${cyan(
-            schematic.alias,
-          )}`;
-          return schematic.description
-            ? `${header}\n${leftMargin}  ${schematic.description}`
-            : header;
-        })
-        .join('\n');
-    }
-
     const tableConfig: TableConstructorOptions = {
       head: ['name', 'alias', 'description'],
       wordWrap: true,
