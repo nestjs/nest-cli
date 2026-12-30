@@ -1,7 +1,7 @@
 import * as chokidar from 'chokidar';
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from 'fs';
 import { minimatch } from 'minimatch';
-import { dirname, join, resolve as resolvePath, sep } from 'path';
+import { dirname, join, relative, resolve as resolvePath, sep } from 'path';
 import {
   ActionOnFile,
   Asset,
@@ -153,8 +153,16 @@ export class AssetsManager {
         // Library assets carry their own `_sourceRoot` so the per-library
         // directory layout is preserved verbatim. For application assets we
         // strip relative to the effective tsconfig rootDir (falls back to
-        // sourceRoot when no rootDir is supplied or computable).
-        const itemSourceRoot = (item as any)._sourceRoot || stripRoot;
+        // sourceRoot when no rootDir is supplied or computable), unless the
+        // entry copies files of the source root to an "outDir" of its own.
+        // Such an "outDir", e.g. "dist/src", already includes the directories
+        // between rootDir and sourceRoot.
+        const isRelativeToSourceRoot =
+          resolvePath(item.outDir!) !== resolvePath(outDir) &&
+          !relative(sourceRoot, item.glob).startsWith('..');
+        const itemSourceRoot =
+          (item as any)._sourceRoot ||
+          (isRelativeToSourceRoot ? sourceRoot : stripRoot);
         const option: ActionOnFile = {
           action: 'change',
           item,
