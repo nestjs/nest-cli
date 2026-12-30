@@ -391,6 +391,23 @@ describe('GenerateAction', () => {
         `--source-root="${path.join('apps/worker/src', 'shared-modules')}"`,
       );
     });
+
+    it.each(['app', 'sub-app', 'library', 'lib'])(
+      'should not add generateOptions.baseDir to the source root of "%s"',
+      async (schematic) => {
+        vi.mocked(loadConfiguration).mockResolvedValue({
+          ...defaultConfig(),
+          generateOptions: { baseDir: 'modules' },
+        } as any);
+
+        await action.handle(baseContext({ schematic, name: 'admin' }));
+
+        const [, schematicOptions] = mockExecute.mock.calls[0];
+        expect(
+          findOption(schematicOptions, 'source-root')!.toCommandString(),
+        ).toBe('--source-root="src"');
+      },
+    );
   });
 
   describe('failures', () => {
