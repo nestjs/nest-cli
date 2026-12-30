@@ -358,6 +358,25 @@ describe('rspackDefaultsFactory', () => {
       ).toThrow(/"@rspack\/core" package is required/);
     });
 
+    it('should recommend the type checker together with the required packages', () => {
+      requireFns['@rspack/core'].mockImplementation(() => {
+        throw moduleNotFoundError('@rspack/core');
+      });
+
+      expect(() =>
+        rspackDefaultsFactory(
+          '/abs/src',
+          'src',
+          'main',
+          false,
+          'tsconfig.json',
+          emptyPlugins,
+        ),
+      ).toThrow(
+        'npm install --save-dev @rspack/core webpack-node-externals fork-ts-checker-webpack-plugin',
+      );
+    });
+
     it('should re-throw unrelated errors without wrapping them', () => {
       const original = new TypeError('rspack internal type error');
       requireFns['@rspack/core'].mockImplementation(() => {

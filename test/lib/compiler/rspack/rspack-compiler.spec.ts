@@ -18,7 +18,7 @@ import { getValueOrDefault } from '../../../../lib/compiler/helpers/get-value-or
 import * as esmProjectUtil from '../../../../lib/utils/is-esm-project.js';
 
 // Hoist rspack mock so it can be used in createRequire mock
-const { mockRspackModule, mockCompiler } = vi.hoisted(() => {
+const { mockRspackModule, mockCompiler, missingPackages } = vi.hoisted(() => {
   const mockWatchRunTapAsync = vi.fn();
   const mockWatch = vi.fn();
   const mockRun = vi.fn();
@@ -33,6 +33,7 @@ const { mockRspackModule, mockCompiler } = vi.hoisted(() => {
       IgnorePlugin: vi.fn(),
     },
     mockCompiler,
+    missingPackages: new Set<string>(),
   };
 });
 
@@ -52,7 +53,10 @@ vi.mock('module', async (importOriginal) => {
         if (id === '@rspack/core') return mockRspackModule;
         return realReq(id);
       };
-      mockedReq.resolve = realReq.resolve.bind(realReq);
+      mockedReq.resolve = (id: string) => {
+        if (missingPackages.has(id)) throw new Error(`Cannot find '${id}'`);
+        return realReq.resolve(id);
+      };
       mockedReq.resolve.paths = realReq.resolve.paths?.bind(realReq.resolve);
       return mockedReq;
     },
@@ -828,6 +832,102 @@ describe('Rspack Compiler', () => {
 
       expect(assetsManager.closeWatchers).toHaveBeenCalledTimes(1);
       expect(mockRun).not.toHaveBeenCalled();
+    });
+
+    describe('missing type checker', () => {
+      class TsCheckerRspackPlugin {}
+
+      const runWithTypeCheck = (
+        typeCheck: boolean | undefined,
+        extras: Record<string, any> = {},
+      ) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.spyOn(compiler as any, 'runTypeChecker').mockResolvedValue(
+          undefined,
+        );
+        vi.mocked(getValueOrDefault).mockImplementation((_, propertyPath) =>
+          propertyPath === 'compilerOptions.typeCheck' ? typeCheck : '',
+        );
+
+        compiler.run(
+          makeConfiguration(),
+          'tsconfig.json',
+          undefined,
+          makeExtras(extras),
+        );
+
+        return warnSpy.mock.calls.map((c) => String(c[0]));
+      };
+
+      beforeEach(() => {
+        missingPackages.add('fork-ts-checker-webpack-plugin');
+      });
+
+      afterEach(() => {
+        missingPackages.clear();
+      });
+
+      it.each([
+        ['a single configuration', {}],
+        ['several configurations', [{}, {}]],
+      ])('should report it once with %s', (_, rspackConfigFactoryOrConfig) => {
+        const warnings = runWithTypeCheck(undefined, {
+          rspackConfigFactoryOrConfig,
+        });
+
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toContain(
+          '"fork-ts-checker-webpack-plugin" is not installed',
+        );
+        expect(warnings[0]).toContain('--type-check');
+      });
+
+      it('should not report it when the package is installed', () => {
+        missingPackages.clear();
+
+        expect(runWithTypeCheck(undefined)).toEqual([]);
+      });
+
+      it('should not report it on TypeScript 7 alone, where the CLI type-checks', () => {
+        vi.spyOn(
+          TypeScriptBinaryLoader.prototype,
+          'isNativeApiRequired',
+        ).mockReturnValue(true);
+
+        expect(runWithTypeCheck(undefined)).toEqual([]);
+      });
+
+      it('should not report it when the project adds its own type checker', () => {
+        const rspackConfigFactoryOrConfig = [
+          {},
+          { plugins: [new TsCheckerRspackPlugin()] },
+        ];
+
+        expect(
+          runWithTypeCheck(undefined, { rspackConfigFactoryOrConfig }),
+        ).toEqual([]);
+        expect(
+          runWithTypeCheck(undefined, {
+            rspackConfigFactoryOrConfig: () => rspackConfigFactoryOrConfig[1],
+          }),
+        ).toEqual([]);
+      });
+
+      it.each([true, false])(
+        'should not report it when typeCheck is set to %s',
+        (typeCheck) => {
+          expect(runWithTypeCheck(typeCheck)).toEqual([]);
+          expect(
+            runWithTypeCheck(undefined, { options: { typeCheck } }),
+          ).toEqual([]);
+        },
+      );
+
+      it('should not report it when --silent is enabled', () => {
+        expect(
+          runWithTypeCheck(undefined, { options: { silent: true } }),
+        ).toEqual([]);
+      });
     });
 
     describe('plugin capability diagnostics', () => {

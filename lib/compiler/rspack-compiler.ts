@@ -7,7 +7,10 @@ import { INFO_PREFIX } from '../ui/index.js';
 import { isEsmProject } from '../utils/is-esm-project.js';
 import { AssetsManager } from './assets-manager.js';
 import { BaseCompiler } from './base-compiler.js';
-import { rspackDefaultsFactory } from './defaults/rspack-defaults.js';
+import {
+  RSPACK_INSTALL_COMMAND,
+  rspackDefaultsFactory,
+} from './defaults/rspack-defaults.js';
 import {
   BundlerCallbackCompletion,
   createBundlerAfterCallback,
@@ -81,7 +84,12 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
       extras.options,
       appName,
     );
-    const typeCheck = getTypeCheck(configuration, extras.options, appName);
+    const typeCheckOption = getTypeCheck(
+      configuration,
+      extras.options,
+      appName,
+    );
+    const typeCheck = Boolean(typeCheckOption);
     // fork-ts-checker-webpack-plugin needs the classic compiler API. With
     // TypeScript 7 alone, the CLI type-checks through the native one instead.
     const cliTypeCheck =
@@ -119,7 +127,7 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
     } catch {
       throw new Error(
         '@rspack/core is not installed. To use the rspack compiler, install the required packages:\n\n' +
-          '  npm install --save-dev @rspack/core webpack-node-externals\n',
+          `  ${RSPACK_INSTALL_COMMAND}\n`,
       );
     }
 
@@ -141,6 +149,11 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
           };
         },
       );
+      this.reportMissingTypeChecker(
+        rspackConfigurations,
+        cliTypeCheck || typeCheckOption,
+        silent,
+      );
       compiler = rspack.rspack(rspackConfigurations);
       watchOptions = rspackConfigurations.map(
         (config: any) => config.watchOptions || {},
@@ -156,6 +169,11 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
         mode: extras.watchMode ? 'development' : defaultOptions.mode,
         ...projectRspackOptions,
       };
+      this.reportMissingTypeChecker(
+        [rspackConfiguration],
+        cliTypeCheck || typeCheckOption,
+        silent,
+      );
       compiler = rspack.rspack(rspackConfiguration);
       watchOptions = rspackConfiguration.watchOptions;
       watch = rspackConfiguration.watch;
@@ -243,6 +261,28 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
     });
   }
 
+  private reportMissingTypeChecker(
+    configurations: Record<string, any>[],
+    typeCheck: boolean | undefined,
+    silent: boolean,
+  ): void {
+    if (silent || typeCheck !== undefined) {
+      return;
+    }
+    // The project may bring its own checker, e.g. "ts-checker-rspack-plugin"
+    const hasTypeChecker = configurations.some((config) =>
+      config.plugins?.some((plugin: any) =>
+        plugin?.constructor?.name.includes('TsChecker'),
+      ),
+    );
+    if (hasTypeChecker || isInstalled('fork-ts-checker-webpack-plugin')) {
+      return;
+    }
+    console.warn(
+      `${INFO_PREFIX} Type errors are not reported, because "fork-ts-checker-webpack-plugin" is not installed. Install it or pass "--type-check" to report them, or set "compilerOptions.typeCheck": false to hide this message.`,
+    );
+  }
+
   private reportPluginCapabilities(
     configuredPlugins: Array<string | { name: string }>,
     plugins: MultiNestCompilerPlugins,
@@ -296,21 +336,27 @@ export class RspackCompiler extends BaseCompiler<RspackCompilerExtras> {
   }
 }
 
+function isInstalled(packageName: string): boolean {
+  try {
+    require.resolve(packageName);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getTypeCheck(
   configuration: Required<Configuration>,
   cmdOptions: Record<string, any>,
   appName: string | undefined,
-): boolean {
-  const flag: boolean | undefined = cmdOptions?.typeCheck;
-  if (flag !== undefined) {
-    return flag;
-  }
-  return Boolean(
-    getValueOrDefault<boolean>(
+): boolean | undefined {
+  return (
+    cmdOptions?.typeCheck ??
+    getValueOrDefault<boolean | undefined>(
       configuration,
       'compilerOptions.typeCheck',
       appName,
-    ),
+    )
   );
 }
 
