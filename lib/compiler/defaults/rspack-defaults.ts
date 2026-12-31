@@ -71,6 +71,21 @@ async function keepRuntimeUrl({
     : `var new URL(${JSON.stringify(request)}, import.meta.url).href`;
 }
 
+// `ScriptTarget.ES2022`, the same number in TypeScript 5, 6 and 7
+const TARGET_ES2022 = 9;
+
+/**
+ * TypeScript derives an omitted "useDefineForClassFields" from "target". The
+ * loader does not read the tsconfig and defaults to `true`, which sets fields
+ * without an initializer to `undefined`.
+ */
+function resolveUseDefineForClassFields({
+  useDefineForClassFields,
+  target = TARGET_ES2022,
+}: ts.CompilerOptions = {}): boolean {
+  return useDefineForClassFields ?? target >= TARGET_ES2022;
+}
+
 export const rspackDefaultsFactory = (
   sourceRoot: string,
   relativeSourceRoot: string,
@@ -176,6 +191,8 @@ export const rspackDefaultsFactory = (
                   transform: {
                     legacyDecorator: true,
                     decoratorMetadata: true,
+                    useDefineForClassFields:
+                      resolveUseDefineForClassFields(tsOptions),
                   },
                   target: 'es2021',
                 },
