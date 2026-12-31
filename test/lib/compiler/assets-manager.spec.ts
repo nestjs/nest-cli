@@ -872,11 +872,31 @@ describe('AssetsManager', () => {
         entry: { include: '../assets/*.pdf', outDir: 'dist/src' },
         stripRoot: '',
       },
-    ])('strips against $description', ({ entry, stripRoot }) => {
+      {
+        description: 'sourceRoot with a trailing slash',
+        entry: { include: 'mail/*.hbs', outDir: 'dist/src' },
+        root: 'src/',
+        stripRoot: 'src',
+      },
+      {
+        description: 'rootDir when it is the sourceRoot with a trailing slash',
+        entry: { include: 'mail/*.hbs', outDir: 'dist/assets' },
+        root: 'src/',
+        rootDir: 'src',
+        stripRoot: 'src',
+      },
+      {
+        description: 'rootDir when it is inside of sourceRoot',
+        entry: { include: 'src/mail/*.hbs', outDir: 'dist/src' },
+        root: './',
+        rootDir: 'src',
+        stripRoot: 'src',
+      },
+    ])('strips against $description', ({ entry, root, rootDir, stripRoot }) => {
       vi.mocked(getValueOrDefault)
         .mockReturnValueOnce([entry]) // assets
         .mockReturnValueOnce([]) // includeLibraryAssets
-        .mockReturnValueOnce('src') // sourceRoot
+        .mockReturnValueOnce(root ?? 'src') // sourceRoot
         .mockReturnValueOnce(false); // compilerOptions.watchAssets
       vi.mocked(globSync).mockReturnValue(['/abs/asset']);
 
@@ -886,7 +906,7 @@ describe('AssetsManager', () => {
         'dist',
         false,
         undefined,
-        process.cwd(),
+        join(process.cwd(), rootDir ?? ''),
       );
 
       expect(copyPathResolve).toHaveBeenCalledWith(

@@ -83,6 +83,9 @@ export class AssetsManager {
       // use that rootDir instead so copied assets stay aligned with the
       // emitted JavaScript output. See nestjs/nest-cli#3387.
       const stripRoot = rootDir ? join(rootDir) : sourceRoot;
+      const nestedSourceRoot = relative(stripRoot, sourceRoot);
+      const isSourceRootNested =
+        nestedSourceRoot !== '' && !nestedSourceRoot.startsWith('..');
 
       const filesToCopy = assets.map<AssetEntry>((item) => {
         let includePath = typeof item === 'string' ? item : item.include!;
@@ -154,15 +157,16 @@ export class AssetsManager {
         // directory layout is preserved verbatim. For application assets we
         // strip relative to the effective tsconfig rootDir (falls back to
         // sourceRoot when no rootDir is supplied or computable), unless the
-        // entry copies files of the source root to an "outDir" of its own.
-        // Such an "outDir", e.g. "dist/src", already includes the directories
-        // between rootDir and sourceRoot.
+        // entry copies files of a nested source root to an "outDir" of its
+        // own. Such an "outDir", e.g. "dist/src", already includes the
+        // directories between rootDir and sourceRoot.
         const isRelativeToSourceRoot =
+          isSourceRootNested &&
           resolvePath(item.outDir!) !== resolvePath(outDir) &&
           !relative(sourceRoot, item.glob).startsWith('..');
         const itemSourceRoot =
           (item as any)._sourceRoot ||
-          (isRelativeToSourceRoot ? sourceRoot : stripRoot);
+          (isRelativeToSourceRoot ? resolvePath(sourceRoot) : stripRoot);
         const option: ActionOnFile = {
           action: 'change',
           item,
