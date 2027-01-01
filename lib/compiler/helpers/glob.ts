@@ -18,6 +18,8 @@ export interface GlobSyncOptions {
   ignore?: string;
   /** When true, `*` and `**` also match entries whose name starts with a dot. */
   dot?: boolean;
+  /** The plain path that the pattern starts with, see `splitPattern`. */
+  literalBase?: string;
 }
 
 export interface GlobEntry {
@@ -44,21 +46,38 @@ const MAGIC_CHARS = /[*?[{]|[!+@?*]\(/;
 const toPosix = (value: string): string => value.replace(/\\/g, '/');
 
 /**
+ * Escapes a literal path so that it can be part of a pattern. The escape uses
+ * one-character sets (`[[]`), as every backslash becomes a `/` in this file.
+ */
+export function escapeGlob(path: string): string {
+  return minimatch.escape(toPosix(path), { windowsPathsNoEscape: true });
+}
+
+/**
  * Splits a pattern into the literal prefix we can hand to `readdir` and the
  * trailing segments that still need matching: `/src/a/*.hbs` -> `/src/a`.
+ *
+ * `literalBase` is a plain path that was escaped and joined with the rest of
+ * the pattern. What is left of it, all of it unless the rest began with `..`,
+ * is literal, whatever characters it contains.
  */
-export function splitPattern(pattern: string): {
+export function splitPattern(
+  pattern: string,
+  literalBase = '',
+): {
   base: string;
   rest: string[];
 } {
-  const segments = pattern.split('/');
-  const magicIndex = segments.findIndex((segment) => MAGIC_CHARS.test(segment));
-  if (magicIndex === -1) {
-    return { base: pattern, rest: [] };
+  let root = toPosix(literalBase).replace(/\/+$/, '');
+  while (root && !`${pattern}/`.startsWith(`${escapeGlob(root)}/`)) {
+    root = root.slice(0, Math.max(root.lastIndexOf('/'), 0));
   }
+  const segments = pattern.slice(escapeGlob(root).length).split('/');
+  const magicIndex = segments.findIndex((segment) => MAGIC_CHARS.test(segment));
+  const literal = magicIndex === -1 ? segments : segments.slice(0, magicIndex);
   return {
-    base: segments.slice(0, magicIndex).join('/') || '/',
-    rest: segments.slice(magicIndex),
+    base: root + literal.join('/') || '/',
+    rest: magicIndex === -1 ? [] : segments.slice(magicIndex),
   };
 }
 
@@ -176,9 +195,9 @@ export function globEntriesSync(
   pattern: string,
   options: GlobSyncOptions = {},
 ): GlobEntry[] {
-  const { ignore, dot = false } = options;
+  const { ignore, dot = false, literalBase } = options;
   const normalized = toPosix(pattern);
-  const { base, rest } = splitPattern(normalized);
+  const { base, rest } = splitPattern(normalized, literalBase);
 
   const includeMatchers = expandGlobstarSuffix(normalized);
   const ignoreMatchers = ignore ? expandGlobstarSuffix(toPosix(ignore)) : [];
@@ -189,13 +208,13 @@ export function globEntriesSync(
 
   // No wildcard anywhere: the pattern names one concrete path.
   if (rest.length === 0) {
-    const stats = statSync(normalized, { throwIfNoEntry: false });
-    if (!stats || !accept(normalized)) {
+    const stats = statSync(base, { throwIfNoEntry: false });
+    if (!stats || !accept(base)) {
       return [];
     }
     return [
       {
-        path: normalized,
+        path: base,
         isFile: stats.isFile(),
         isDirectory: stats.isDirectory(),
       },

@@ -10,8 +10,10 @@ import { platform, tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  escapeGlob,
   globEntriesSync,
   globSync,
+  splitPattern,
 } from '../../../../lib/compiler/helpers/glob.js';
 
 describe('globSync', () => {
@@ -232,6 +234,96 @@ describe('globSync', () => {
       expect(
         rel(globSync(`${root}/Program Files (x86)/@scope/src/**/*.hbs`)),
       ).toEqual(['/Program Files (x86)/@scope/src/app.hbs']);
+    });
+  });
+
+  describe('regression: escaped special characters in base path', () => {
+    it('finds files under a folder named "[client]"', () => {
+      const dir = join(root, '[client]/src');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'app.hbs'), 'app');
+
+      expect(
+        rel(globSync(`${escapeGlob(dir)}/**/*.hbs`, { literalBase: dir })),
+      ).toEqual(['/[client]/src/app.hbs']);
+    });
+
+    it('finds files under a folder named "+(x)"', () => {
+      const dir = join(root, '+(x)/src');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'app.hbs'), 'app');
+
+      expect(
+        rel(globSync(`${escapeGlob(dir)}/**/*.hbs`, { literalBase: dir })),
+      ).toEqual(['/+(x)/src/app.hbs']);
+    });
+
+    it('drops files matched by an escaped ignore pattern', () => {
+      const dir = join(root, '[client]/ignore-case');
+      mkdirSync(join(dir, 'skip'), { recursive: true });
+      writeFileSync(join(dir, 'keep.hbs'), 'keep');
+      writeFileSync(join(dir, 'skip/drop.hbs'), 'drop');
+
+      expect(
+        rel(
+          globSync(`${escapeGlob(dir)}/**/*.hbs`, {
+            ignore: `${escapeGlob(dir)}/skip/**`,
+            literalBase: dir,
+          }),
+        ),
+      ).toEqual(['/[client]/ignore-case/keep.hbs']);
+    });
+
+    it('returns the plain path for an escaped literal path', () => {
+      const dir = join(root, '[client]/literal');
+      const file = join(dir, 'only.hbs');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, 'only');
+
+      expect(
+        rel(globSync(escapeGlob(dir) + '/only.hbs', { literalBase: dir })),
+      ).toEqual(['/[client]/literal/only.hbs']);
+    });
+
+    it('returns the plain base from splitPattern', () => {
+      const dir = `${root}/[client]/+(x)/src`;
+
+      expect(splitPattern(`${escapeGlob(dir)}/**/*.hbs`, dir)).toEqual({
+        base: dir,
+        rest: ['**', '*.hbs'],
+      });
+      expect(splitPattern(`${escapeGlob(dir)}/a/b.hbs`, `${dir}/`)).toEqual({
+        base: `${dir}/a/b.hbs`,
+        rest: [],
+      });
+    });
+
+    it('keeps the base of a pattern that leaves the literal base', () => {
+      const dir = '/work (old)/[client]/src';
+
+      expect(
+        splitPattern(`${escapeGlob('/work (old)/shared')}/*.hbs`, dir),
+      ).toEqual({ base: '/work (old)/shared', rest: ['*.hbs'] });
+      expect(splitPattern(escapeGlob(dir), dir)).toEqual({
+        base: dir,
+        rest: [],
+      });
+    });
+
+    it('keeps a slash at the end of the pattern', () => {
+      const dir = join(root, '[client]/slash');
+      mkdirSync(dir, { recursive: true });
+
+      expect(
+        rel(globSync(`${escapeGlob(dir)}/`, { literalBase: dir })),
+      ).toEqual(['/[client]/slash/']);
+    });
+
+    it('keeps an escape in the pattern itself as a pattern', () => {
+      expect(splitPattern('/src/a[(]b[)].hbs', '/src')).toEqual({
+        base: '/src',
+        rest: ['a[(]b[)].hbs'],
+      });
     });
   });
 

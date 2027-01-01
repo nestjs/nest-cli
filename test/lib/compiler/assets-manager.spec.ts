@@ -822,6 +822,7 @@ describe('AssetsManager', () => {
       expect(globSync).toHaveBeenCalledWith(expectedGlob, {
         ignore: expectedExclude,
         dot: true,
+        literalBase: join(cwd, 'libs/my-lib/src'),
       });
     });
   });
@@ -1084,6 +1085,7 @@ describe('AssetsManager', () => {
       expect(globSync).toHaveBeenNthCalledWith(2, `${configDir}/**/*`, {
         ignore: undefined,
         dot: true,
+        literalBase: configDir,
       });
     });
 
@@ -1105,6 +1107,7 @@ describe('AssetsManager', () => {
       expect(globSync).toHaveBeenNthCalledWith(2, `${configDir}/**/*`, {
         ignore: `${sourceRoot}/config/**/*.env`,
         dot: true,
+        literalBase: configDir,
       });
     });
   });

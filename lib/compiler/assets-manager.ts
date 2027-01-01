@@ -10,7 +10,7 @@ import {
 } from '../configuration/index.js';
 import { ERROR_PREFIX } from '../ui/index.js';
 import { copyPathResolve } from './helpers/copy-path-resolve.js';
-import { globSync, splitPattern } from './helpers/glob.js';
+import { escapeGlob, globSync, splitPattern } from './helpers/glob.js';
 import { getValueOrDefault } from './helpers/get-value-or-default.js';
 import {
   areOutsidePathsAllowed,
@@ -75,6 +75,7 @@ export class AssetsManager {
     try {
       let sourceRoot = getValueOrDefault(configuration, 'sourceRoot', appName);
       sourceRoot = join(process.cwd(), sourceRoot);
+      const escapedSourceRoot = escapeGlob(sourceRoot);
 
       // The asset path stripping must mirror how the TypeScript compiler emits
       // files. When the effective rootDir (either explicit or computed from
@@ -89,9 +90,9 @@ export class AssetsManager {
         let excludePath =
           typeof item !== 'string' && item.exclude ? item.exclude : undefined;
 
-        includePath = join(sourceRoot, includePath).replace(/\\/g, '/');
+        includePath = join(escapedSourceRoot, includePath).replace(/\\/g, '/');
         excludePath = excludePath
-          ? join(sourceRoot, excludePath).replace(/\\/g, '/')
+          ? join(escapedSourceRoot, excludePath).replace(/\\/g, '/')
           : undefined;
 
         return {
@@ -155,6 +156,7 @@ export class AssetsManager {
         // strip relative to the effective tsconfig rootDir (falls back to
         // sourceRoot when no rootDir is supplied or computable).
         const itemSourceRoot = (item as any)._sourceRoot || stripRoot;
+        const literalBase = (item as any)._sourceRoot || sourceRoot;
         const option: ActionOnFile = {
           action: 'change',
           item,
@@ -169,7 +171,7 @@ export class AssetsManager {
           // matched at startup would miss any file created afterwards. Watch
           // the literal base directory of the glob instead, and let `ignored`
           // drop the files that the glob (or its "exclude") does not select.
-          const { base } = splitPattern(item.glob);
+          const { base } = splitPattern(item.glob, literalBase);
           if (!existsSync(base)) {
             console.warn(
               `The base directory "${base}" of the asset pattern "${item.glob}" ` +
@@ -234,14 +236,16 @@ export class AssetsManager {
           const matchedPaths = globSync(item.glob, {
             ignore: item.exclude,
             dot: true,
+            literalBase,
           });
           const files = item.glob.endsWith('*')
             ? matchedPaths.filter((matched) => statSync(matched).isFile())
             : matchedPaths.flatMap((matched) => {
                 if (statSync(matched).isDirectory()) {
-                  return globSync(`${matched}/**/*`, {
+                  return globSync(`${escapeGlob(matched)}/**/*`, {
                     ignore: item.exclude,
                     dot: true,
+                    literalBase: matched,
                   }).filter((file) => statSync(file).isFile());
                 }
                 return matched;
@@ -287,15 +291,19 @@ export class AssetsManager {
         process.cwd(),
         libProject.sourceRoot || libProject.root || '',
       );
+      const escapedLibSourceRoot = escapeGlob(libSourceRoot);
 
       for (const item of libAssets) {
         let includePath = typeof item === 'string' ? item : item.include!;
         let excludePath =
           typeof item !== 'string' && item.exclude ? item.exclude : undefined;
 
-        includePath = join(libSourceRoot, includePath).replace(/\\/g, '/');
+        includePath = join(escapedLibSourceRoot, includePath).replace(
+          /\\/g,
+          '/',
+        );
         excludePath = excludePath
-          ? join(libSourceRoot, excludePath).replace(/\\/g, '/')
+          ? join(escapedLibSourceRoot, excludePath).replace(/\\/g, '/')
           : undefined;
 
         const entry: AssetEntry & { _sourceRoot?: string } = {
