@@ -1,7 +1,11 @@
 import * as fs from 'fs/promises';
 import { resolve } from 'path';
+import * as ts from 'typescript';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { deleteOutDirIfEnabled } from '../../../../lib/compiler/helpers/delete-out-dir.js';
+import {
+  deleteOutDirIfEnabled,
+  getDefaultTsBuildInfoFile,
+} from '../../../../lib/compiler/helpers/delete-out-dir.js';
 import { Configuration } from '../../../../lib/configuration/index.js';
 
 vi.mock('fs/promises', () => ({
@@ -174,5 +178,35 @@ describe('deleteOutDirIfEnabled', () => {
         maxRetries: 3,
       });
     });
+  });
+
+  it.each<ts.CompilerOptions>([
+    {},
+    { incremental: true },
+    { incremental: true, configFilePath: '/app/tsconfig.build.json' },
+    {
+      composite: true,
+      configFilePath: '/app/tsconfig.build.json',
+      outDir: '/app/dist',
+    },
+    {
+      incremental: true,
+      configFilePath: '/app/tsconfig.build.json',
+      outDir: '/app/dist',
+      rootDir: '/app/src',
+    },
+    {
+      incremental: true,
+      configFilePath: '/repo/apps/api/tsconfig.app.json',
+      outDir: '/repo/dist/apps/api',
+      rootDir: '/repo',
+    },
+    { incremental: true, outFile: '/app/dist/bundle.js' },
+  ])('should find the buildinfo where TypeScript writes it: %j', (options) => {
+    // TypeScript always uses forward slashes; compare as native paths.
+    const native = (file?: string) => file && resolve(file);
+    expect(native(getDefaultTsBuildInfoFile(options))).toBe(
+      native(ts.getTsBuildInfoEmitOutputFilePath(options)),
+    );
   });
 });

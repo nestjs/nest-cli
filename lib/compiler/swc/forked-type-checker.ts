@@ -100,10 +100,14 @@ class ForkedTypeChecker extends BaseCompiler {
                 });
               }
             : undefined,
-        onTypeCheck: (program: ts.Program) => {
+        onTypeCheck: (program?: ts.Program) => {
           if (readonlyVisitors.length > 0) {
             if (!extras.silent) {
               console.log(FOUND_NO_ISSUES_GENERATING_METADATA);
+            }
+            if (!program) {
+              // Already done, see `generatedFile`.
+              return;
             }
 
             this.pluginMetadataGenerator.generate({
@@ -117,6 +121,23 @@ class ForkedTypeChecker extends BaseCompiler {
         },
         onTypeCheckError:
           readonlyVisitors.length > 0 ? onTypeCheckError : undefined,
+        generatedFile:
+          readonlyVisitors.length > 0
+            ? {
+                path: join(outputDir, SERIALIZED_METADATA_FILENAME),
+                generate: (program) =>
+                  this.pluginMetadataGenerator.generate({
+                    outputDir,
+                    // Visitors keep the classes they collected before.
+                    visitors: this.loadPlugins(
+                      configuration,
+                      tsConfigPath,
+                      appName,
+                    ).readonlyVisitors,
+                    tsProgramRef: program,
+                  }) === true,
+              }
+            : undefined,
       });
     } catch (err) {
       console.error(ERROR_PREFIX, (err as Error).message);

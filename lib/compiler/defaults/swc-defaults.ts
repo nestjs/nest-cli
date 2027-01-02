@@ -96,6 +96,8 @@ export const swcDefaultsFactory = (
  * older, non-ES module kind (e.g. `"module": "commonjs"`). Projects without
  * `"type": "module"` keep CommonJS output.
  */
+const MODULE_KIND_ES2015 = 5;
+
 export function resolveSwcModuleType(
   tsOptions?: ts.CompilerOptions,
   esmPackage = isEsmProject(),
@@ -104,7 +106,8 @@ export function resolveSwcModuleType(
     return 'commonjs';
   }
   const moduleKind = tsOptions?.module;
-  if (moduleKind !== undefined && moduleKind < ts.ModuleKind.ES2015) {
+  // A literal: TypeScript 7 exports no `ModuleKind` (same value in 6 and 7).
+  if (moduleKind !== undefined && moduleKind < MODULE_KIND_ES2015) {
     return 'commonjs';
   }
   return 'es6';

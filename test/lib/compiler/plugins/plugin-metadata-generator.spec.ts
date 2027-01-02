@@ -1,12 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as ts from 'typescript';
 import { requiresExplicitImportExtensions } from '../../../../lib/compiler/helpers/requires-explicit-import-extensions.js';
 import {
   appendJsExtensionIfMissing,
+  PluginMetadataGenerator,
   rewriteAsyncImportString,
   rewriteCollectedMetadataForNodeNext,
   rewriteImportExpressionForNodeNext,
 } from '../../../../lib/compiler/plugins/plugin-metadata-generator';
+import { TypeScriptBinaryLoader } from '../../../../lib/compiler/typescript-loader.js';
 
 function createImportCall(specifier: string): ts.CallExpression {
   return ts.factory.createCallExpression(
@@ -34,84 +36,54 @@ describe('PluginMetadataGenerator (#3364: nodenext import extensions)', () => {
   describe('requiresExplicitImportExtensions', () => {
     it('returns true for Node16 module resolution', () => {
       expect(
-        requiresExplicitImportExtensions(
-          { moduleResolution: ts.ModuleResolutionKind.Node16 },
-          ts,
-        ),
+        requiresExplicitImportExtensions({
+          moduleResolution: ts.ModuleResolutionKind.Node16,
+        }),
       ).toBe(true);
     });
 
     it('returns true for NodeNext module resolution', () => {
       expect(
-        requiresExplicitImportExtensions(
-          { moduleResolution: ts.ModuleResolutionKind.NodeNext },
-          ts,
-        ),
+        requiresExplicitImportExtensions({
+          moduleResolution: ts.ModuleResolutionKind.NodeNext,
+        }),
       ).toBe(true);
     });
 
     it('returns false for Node10 / classic module resolution', () => {
       expect(
-        requiresExplicitImportExtensions(
-          { moduleResolution: ts.ModuleResolutionKind.Node10 },
-          ts,
-        ),
+        requiresExplicitImportExtensions({
+          moduleResolution: ts.ModuleResolutionKind.Node10,
+        }),
       ).toBe(false);
       expect(
-        requiresExplicitImportExtensions(
-          { moduleResolution: ts.ModuleResolutionKind.Classic },
-          ts,
-        ),
+        requiresExplicitImportExtensions({
+          moduleResolution: ts.ModuleResolutionKind.Classic,
+        }),
       ).toBe(false);
     });
 
     it('returns false when module and moduleResolution are omitted', () => {
-      expect(requiresExplicitImportExtensions({}, ts)).toBe(false);
+      expect(requiresExplicitImportExtensions({})).toBe(false);
     });
 
     it('computes NodeNext from `module: nodenext` when moduleResolution is omitted', () => {
       expect(
-        requiresExplicitImportExtensions(
-          { module: ts.ModuleKind.NodeNext },
-          ts,
-        ),
+        requiresExplicitImportExtensions({ module: ts.ModuleKind.NodeNext }),
       ).toBe(true);
     });
 
     it('computes Node16 from `module: node20` when moduleResolution is omitted', () => {
       expect(
-        requiresExplicitImportExtensions({ module: ts.ModuleKind.Node20 }, ts),
-      ).toBe(true);
-    });
-
-    it('reads moduleResolution as written on a TypeScript that cannot compute it', () => {
-      const tsWithoutComputation = {
-        ...ts,
-        getEmitModuleResolutionKind: undefined,
-      } as unknown as typeof ts;
-      expect(
-        requiresExplicitImportExtensions(
-          { module: ts.ModuleKind.NodeNext },
-          tsWithoutComputation,
-        ),
-      ).toBe(false);
-      expect(
-        requiresExplicitImportExtensions(
-          {
-            module: ts.ModuleKind.NodeNext,
-            moduleResolution: ts.ModuleResolutionKind.NodeNext,
-          },
-          tsWithoutComputation,
-        ),
+        requiresExplicitImportExtensions({ module: ts.ModuleKind.Node20 }),
       ).toBe(true);
     });
 
     it('returns false for the Bundler resolver (extensions not required)', () => {
       expect(
-        requiresExplicitImportExtensions(
-          { moduleResolution: ts.ModuleResolutionKind.Bundler },
-          ts,
-        ),
+        requiresExplicitImportExtensions({
+          moduleResolution: ts.ModuleResolutionKind.Bundler,
+        }),
       ).toBe(false);
     });
   });
@@ -236,5 +208,23 @@ describe('PluginMetadataGenerator (#3364: nodenext import extensions)', () => {
         'import("./app.controller.js")',
       );
     });
+  });
+});
+
+describe('PluginMetadataGenerator construction', () => {
+  // Every compiler builds one through BaseCompiler, including the native
+  // TypeScript 7 compiler, where loading the classic API throws.
+  it('does not load the classic TypeScript API until it is used', () => {
+    const load = vi
+      .spyOn(TypeScriptBinaryLoader.prototype, 'load')
+      .mockImplementation(() => {
+        throw new Error('classic API unavailable');
+      });
+    try {
+      expect(() => new PluginMetadataGenerator()).not.toThrow();
+      expect(load).not.toHaveBeenCalled();
+    } finally {
+      load.mockRestore();
+    }
   });
 });
