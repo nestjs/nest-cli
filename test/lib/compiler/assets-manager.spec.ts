@@ -856,6 +856,66 @@ describe('AssetsManager', () => {
       );
     });
 
+    it.each([
+      {
+        description: 'sourceRoot for an entry with an outDir of its own',
+        entry: { include: 'mail/*.hbs', outDir: 'dist/src' },
+        stripRoot: 'src',
+      },
+      {
+        description: 'rootDir for an entry with the outDir of the compiler',
+        entry: { include: 'mail/*.hbs', outDir: './dist/' },
+        stripRoot: '',
+      },
+      {
+        description: 'rootDir for an entry outside of sourceRoot',
+        entry: { include: '../assets/*.pdf', outDir: 'dist/src' },
+        stripRoot: '',
+      },
+      {
+        description: 'sourceRoot with a trailing slash',
+        entry: { include: 'mail/*.hbs', outDir: 'dist/src' },
+        root: 'src/',
+        stripRoot: 'src',
+      },
+      {
+        description: 'rootDir when it is the sourceRoot with a trailing slash',
+        entry: { include: 'mail/*.hbs', outDir: 'dist/assets' },
+        root: 'src/',
+        rootDir: 'src',
+        stripRoot: 'src',
+      },
+      {
+        description: 'rootDir when it is inside of sourceRoot',
+        entry: { include: 'src/mail/*.hbs', outDir: 'dist/src' },
+        root: './',
+        rootDir: 'src',
+        stripRoot: 'src',
+      },
+    ])('strips against $description', ({ entry, root, rootDir, stripRoot }) => {
+      vi.mocked(getValueOrDefault)
+        .mockReturnValueOnce([entry]) // assets
+        .mockReturnValueOnce([]) // includeLibraryAssets
+        .mockReturnValueOnce(root ?? 'src') // sourceRoot
+        .mockReturnValueOnce(false); // compilerOptions.watchAssets
+      vi.mocked(globSync).mockReturnValue(['/abs/asset']);
+
+      assetsManager.copyAssets(
+        {} as any,
+        undefined,
+        'dist',
+        false,
+        undefined,
+        join(process.cwd(), rootDir ?? ''),
+      );
+
+      expect(copyPathResolve).toHaveBeenCalledWith(
+        '/abs/asset',
+        entry.outDir,
+        join(process.cwd(), stripRoot).split(sep).length,
+      );
+    });
+
     it('falls back to sourceRoot when rootDir is undefined', () => {
       (getValueOrDefault as ReturnType<typeof vi.fn>)
         .mockReturnValueOnce([{ include: '**/*.txt' }]) // assets
