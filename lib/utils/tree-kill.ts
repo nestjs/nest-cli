@@ -123,18 +123,24 @@ function killPid(pid: number, signal?: string | number) {
   }
 }
 
-// taskkill exits with 128 when the process is gone already, for example
-// when Ctrl+C reached every process attached to the console.
-const TASKKILL_PROCESS_NOT_FOUND = 128;
-
 function taskkill(pid: number) {
   try {
     execSync('taskkill /pid ' + pid + ' /T /F', { stdio: 'pipe' });
   } catch (err) {
-    if (
-      (err as { status?: number } | null)?.status !== TASKKILL_PROCESS_NOT_FOUND
-    ) {
+    // The process can also exit on its own before or while taskkill runs, for
+    // example when the app crashes or when Ctrl+C reached every process
+    // attached to the console. The exit code depends on the moment (128, 255).
+    if (isRunning(pid)) {
       throw err;
     }
+  }
+}
+
+function isRunning(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
